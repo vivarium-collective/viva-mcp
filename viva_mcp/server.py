@@ -318,8 +318,51 @@ def list_steps() -> dict:
 
 
 def main() -> None:
-    """Entry point: serve over stdio (the default MCP transport)."""
-    mcp.run()
+    """Entry point.
+
+    Serves over **stdio** by default — the standard local MCP transport the viva
+    plugin bundles for Claude Code / Cowork. Pass ``--transport http`` (or set
+    ``VIVA_MCP_TRANSPORT=http``) for the hosted path (RFC-0009 P3) that claude.ai
+    Chat and other remote MCP clients connect to over a fixed ``https://`` URL.
+
+    Auth still comes from the environment (``COMPOSE_API_TOKEN``), so a hosted
+    deployment is single-identity or anonymous for now; per-request token
+    passthrough is a follow-up.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="viva-mcp",
+        description="MCP server fronting compose-api (run/status/fetch/catalog).",
+    )
+    parser.add_argument(
+        "--transport",
+        default=os.getenv("VIVA_MCP_TRANSPORT", "stdio"),
+        choices=["stdio", "http", "streamable-http", "sse"],
+        help="MCP transport (default: stdio; env VIVA_MCP_TRANSPORT).",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.getenv("VIVA_MCP_HOST", "127.0.0.1"),
+        help="Bind host for http transports (env VIVA_MCP_HOST; 0.0.0.0 to serve externally).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.getenv("VIVA_MCP_PORT") or os.getenv("PORT") or "8000"),
+        help="Bind port for http transports (env VIVA_MCP_PORT or PORT; default 8000).",
+    )
+    parser.add_argument(
+        "--path",
+        default=os.getenv("VIVA_MCP_PATH", "/mcp"),
+        help="URL path for http transports (env VIVA_MCP_PATH; default /mcp).",
+    )
+    args = parser.parse_args()
+
+    if args.transport == "stdio":
+        mcp.run()
+    else:
+        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path)
 
 
 if __name__ == "__main__":
