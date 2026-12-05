@@ -84,7 +84,9 @@ def _jsonable(obj: Any) -> Any:
 
 
 def _id_of(obj: Any) -> int | None:
-    for attr in ("simulation_id", "id", "database_id"):
+    # compose-api's SimulationExperiment carries the run id as
+    # ``simulation_database_id``; keep the other names for robustness.
+    for attr in ("simulation_database_id", "simulation_id", "id", "database_id"):
         v = getattr(obj, attr, None)
         if isinstance(v, int):
             return v

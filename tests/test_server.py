@@ -59,6 +59,17 @@ def test_id_of_prefers_simulation_id():
     assert server._id_of(NoId()) is None
 
 
+def test_id_of_reads_compose_api_simulation_database_id():
+    # compose-api's SimulationExperiment exposes the run id as
+    # ``simulation_database_id`` (not ``simulation_id``); it must be found, and
+    # ``simulator_database_id`` (the simulator, not the run) must not win.
+    class SimulationExperiment:
+        simulation_database_id = 14355
+        simulator_database_id = 311
+
+    assert server._id_of(SimulationExperiment()) == 14355
+
+
 # ---- tool wiring via in-memory client --------------------------------------
 
 class _FakeSession:
