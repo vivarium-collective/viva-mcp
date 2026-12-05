@@ -1,0 +1,30 @@
+name: release
+
+# Tag a commit on main with `vX.Y.Z` (matching pyproject `version`) and push the
+# tag to publish to PyPI. Publishing uses a PyPI **trusted publisher** (OIDC), so
+# no API token is stored — configure it once at
+# https://pypi.org/manage/project/viva-mcp/settings/publishing/ with:
+#   owner = vivarium-collective, repo = viva-mcp, workflow = release.yml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  id-token: write   # for PyPI trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Test before publishing
+        run: |
+          uv pip install --system -e ".[dev]"
+          python -m pytest -q
+      - name: Build
+        run: uv build
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

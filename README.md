@@ -1,5 +1,7 @@
 # viva-mcp
 
+[![ci](https://github.com/vivarium-collective/viva-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/vivarium-collective/viva-mcp/actions/workflows/ci.yml)
+
 An **MCP server that fronts [compose-api](https://github.com/biosimulations/compose-api)** — the hosted cosimulation service for reproducible biological workflows. It exposes compose-api's run / status / fetch / catalog surface as MCP tools, so **any MCP client — a chat session, Claude Science, or Claude Code — can run process-bigraph composites without a local Workbench server.**
 
 This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/viva-superpowers/blob/main/docs/rfcs/RFC-0009-hosted-mcp-connector.md): a thin, stateless [FastMCP](https://github.com/jlowin/fastmcp) wrapper over the typed `compose-api-client`. compose-api runs the same `process-bigraph` / `bigraph-schema` runtime as the viva ecosystem, so it executes viva composites natively.
@@ -51,7 +53,17 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 ## Status & roadmap
 
-P1 (this repo) covers the run/status/fetch/catalog surface over stdio. Later phases (per RFC-0009): complete the surface (trace/events/datasets/registry), a hosted streamable-HTTP transport with token passthrough, and declaring the connector in the `viva` plugin so chat/Claude Science clients pick it up automatically.
+P1 (this repo) covers the run/status/fetch/catalog surface over stdio, and the full
+**run → status → fetch** chain is validated live (anonymously) against
+`compose.cam.uchc.edu`. Later phases (per RFC-0009): complete the surface
+(trace/events/datasets/registry), a hosted streamable-HTTP transport with token
+passthrough, and declaring the connector in the `viva` plugin so chat/Claude Science
+clients pick it up automatically.
+
+> **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
+> composite) or `.omex`. A `.pbg` that references an external model file needs an
+> `.omex` bundle instead. The environment is inferred from the document's process
+> classes; this deployment currently offers `viva-biogears` and `viva-pde-particle`.
 
 ## License
 
