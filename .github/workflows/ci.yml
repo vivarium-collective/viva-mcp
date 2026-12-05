@@ -15,9 +15,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install (with dev deps)
-        run: uv pip install --system -e ".[dev]"
       - name: Test (offline — compose-api is mocked)
-        run: python -m pytest -q
+        run: uv run --extra dev --python ${{ matrix.python-version }} pytest -q

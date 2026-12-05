@@ -21,9 +21,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Test before publishing
-        run: |
-          uv pip install --system -e ".[dev]"
-          python -m pytest -q
+        run: uv run --extra dev pytest -q
       - name: Build
         run: uv build
       - name: Publish to PyPI
