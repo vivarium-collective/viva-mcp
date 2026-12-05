@@ -1,0 +1,32 @@
+[project]
+name = "viva-mcp"
+version = "0.1.0"
+description = "An MCP server fronting compose-api: run process-bigraph composites (run/status/fetch) from any MCP client without a local Workbench."
+license = "Apache-2.0"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Vivarium Collective" }]
+keywords = ["mcp", "process-bigraph", "compose-api", "simulation", "systems-biology"]
+dependencies = [
+    "fastmcp>=4.0",
+    # The typed client for compose-api. The base package is httpx/attrs only;
+    # the server reads auth from COMPOSE_API_TOKEN, so the [auth] extra is optional.
+    "compose-api-client>=0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+viva-mcp = "viva_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["viva_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
