@@ -49,6 +49,21 @@ Register it with an MCP client (Claude Code example):
 claude mcp add viva-mcp -- viva-mcp
 ```
 
+### Hosted (HTTP) transport
+
+For remote MCP clients that connect over a fixed URL (e.g. **claude.ai Chat**), run
+the same server over streamable-HTTP instead of stdio:
+
+```bash
+viva-mcp --transport http --host 0.0.0.0 --port 8000   # serves at http://<host>:8000/mcp
+```
+
+All of these are also environment variables (`VIVA_MCP_TRANSPORT`, `VIVA_MCP_HOST`,
+`VIVA_MCP_PORT` — `PORT` is honored too — and `VIVA_MCP_PATH`), so a container just
+sets `VIVA_MCP_TRANSPORT=http`. Auth still comes from `COMPOSE_API_TOKEN` in the
+environment, so a hosted instance is single-identity or anonymous for now;
+per-request token passthrough is a follow-up.
+
 ## Configuration (environment)
 
 | Variable | Default | Meaning |
@@ -68,12 +83,12 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 ## Status & roadmap
 
-P1 (this repo) covers the run/status/fetch/catalog surface over stdio, and the full
-**run → status → fetch** chain is validated live (anonymously) against
-`compose.cam.uchc.edu`. Later phases (per RFC-0009): complete the surface
-(trace/events/datasets/registry), a hosted streamable-HTTP transport with token
-passthrough, and declaring the connector in the `viva` plugin so chat/Claude Science
-clients pick it up automatically.
+P1 + P2 cover the full run/status/fetch/catalog surface plus observability
+(trace/events), datasets, and registry/core — 16 tools, validated live (anonymously)
+against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+in (RFC-0009 P3), and the connector is bundled in the `viva` plugin for Claude Code /
+Cowork over stdio (P4). Remaining: deploy the HTTP transport at a public URL (with
+per-request token passthrough) and list it so claude.ai Chat picks it up.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) or `.omex`. A `.pbg` that references an external model file needs an

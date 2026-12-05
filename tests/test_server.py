@@ -172,3 +172,40 @@ async def test_simulation_events_tool_passes_filters():
     assert res.data["simulation_id"] == 7
     assert res.data["events"]["after"] == 5
     assert res.data["events"]["level"] == "error"
+
+
+# --- transport selection (RFC-0009 P3) -------------------------------------
+
+def _record_run(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: calls.setdefault("kw", kw))
+    return calls
+
+
+def test_main_defaults_to_stdio(monkeypatch):
+    calls = _record_run(monkeypatch)
+    monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
+    monkeypatch.setattr("sys.argv", ["viva-mcp"])
+    server.main()
+    assert calls["kw"] == {}  # mcp.run() with no transport = stdio
+
+
+def test_main_http_transport_from_flags(monkeypatch):
+    calls = _record_run(monkeypatch)
+    monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["viva-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "9000", "--path", "/x"],
+    )
+    server.main()
+    assert calls["kw"] == {"transport": "http", "host": "0.0.0.0", "port": 9000, "path": "/x"}
+
+
+def test_main_http_transport_from_env(monkeypatch):
+    calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_TRANSPORT", "http")
+    monkeypatch.setenv("VIVA_MCP_PORT", "7070")
+    monkeypatch.setattr("sys.argv", ["viva-mcp"])
+    server.main()
+    assert calls["kw"]["transport"] == "http"
+    assert calls["kw"]["port"] == 7070
