@@ -213,6 +213,110 @@ def cancel_simulation(simulation_id: int) -> dict:
         return {"simulation_id": simulation_id, "result": _jsonable(s.cancel_simulation(simulation_id))}
 
 
+# ---- P2: run observability, datasets, registry / core ----
+
+
+@mcp.tool
+def simulation_detail(simulation_id: int) -> dict:
+    """Detail for one simulation: its latest job, and how many events and datasets its run recorded.
+
+    Richer than ``simulation_status`` (which is just the current job state) — use it to see whether a
+    finished run produced events/datasets worth fetching.
+    """
+    with _session() as s:
+        return {"simulation_id": simulation_id, "detail": _jsonable(s.simulation(simulation_id))}
+
+
+@mcp.tool
+def simulation_events(
+    simulation_id: int,
+    after: int | None = None,
+    limit: int = 200,
+    level: str | None = None,
+    event: str | None = None,
+) -> dict:
+    """A page of a run's events, in the order recorded (logs/progress/warnings).
+
+    Pass the returned ``next_cursor`` as ``after`` for the next page; narrow with ``level`` (e.g.
+    "error") or an ``event`` name. Use this to see why a run behaved as it did.
+    """
+    with _session() as s:
+        return {
+            "simulation_id": simulation_id,
+            "events": _jsonable(s.events(simulation_id, after=after, limit=limit, level=level, event=event)),
+        }
+
+
+@mcp.tool
+def simulation_trace(simulation_id: int) -> dict:
+    """A run's execution trace as a tree of spans, each with its own events — where the run spent its time."""
+    with _session() as s:
+        return {"simulation_id": simulation_id, "trace": _jsonable(s.trace(simulation_id))}
+
+
+@mcp.tool
+def list_datasets(
+    simulation_id: int | None = None,
+    kind: str | None = None,
+    q: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
+    """The data files runs advertised: one simulation's (pass ``simulation_id``) or all the caller may read.
+
+    Filter by ``kind`` or query ``q``; page with the returned ``next_offset``. Fetch one with
+    ``fetch_dataset``.
+    """
+    with _session() as s:
+        return {
+            "datasets": _jsonable(
+                s.datasets(simulation_id=simulation_id, kind=kind, q=q, limit=limit, offset=offset)
+            )
+        }
+
+
+@mcp.tool
+def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
+    """Download one dataset (a file a run advertised) to a local file; returns the path and size.
+
+    ``dataset_id`` comes from ``list_datasets``. Writes into ``dest_dir`` (a temp dir by default).
+    """
+    out_dir = Path(dest_dir).expanduser() if dest_dir else Path(tempfile.mkdtemp(prefix="viva-mcp-ds-"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with _session() as s:
+        path = s.download_dataset(dataset_id, out_dir)
+    p = Path(path)
+    return {"dataset_id": dataset_id, "path": str(p), "bytes": p.stat().st_size if p.exists() else None}
+
+
+@mcp.tool
+def catalog() -> dict:
+    """The registry: every entry with its curation level and the environments that provide its classes.
+
+    This is the authoritative view of what the service can run — read it before authoring a document
+    to see which process/step classes are available and where.
+    """
+    with _session() as s:
+        return {"catalog": _jsonable(s.catalog())}
+
+
+@mcp.tool
+def list_environments() -> dict:
+    """The environments documents run in, with what their interface manifests hold.
+
+    A submitted document's environment is inferred from its process classes; this lists the choices.
+    """
+    with _session() as s:
+        return {"environments": _jsonable(s.environments())}
+
+
+@mcp.tool
+def list_steps() -> dict:
+    """List the process-bigraph Steps registered on the service (the /core steps catalog; see also list_processes)."""
+    with _session() as s:
+        return {"steps": _jsonable(s.steps())}
+
+
 def main() -> None:
     """Entry point: serve over stdio (the default MCP transport)."""
     mcp.run()

@@ -21,6 +21,21 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 
 Typical flow: `list_simulators` → `run_simulation(document_path=…)` → `simulation_status(id)` until terminal → `fetch_results(id)`.
 
+### Observability, datasets, and registry
+
+| Tool | What it does | compose-api |
+|---|---|---|
+| `simulation_detail` | One run's detail — latest job, event/dataset counts | `simulation` |
+| `simulation_events` | A page of a run's events (filter by level/name; paged) | `events` |
+| `simulation_trace` | A run's execution trace as a tree of spans | `trace` |
+| `list_datasets` | Data files a run (or the caller) advertised | `datasets` |
+| `fetch_dataset` | Download one dataset file locally | `download_dataset` |
+| `catalog` | The registry — entries, curation level, providing environments | `catalog` |
+| `list_environments` | The environments documents run in | `environments` |
+| `list_steps` | Registered process-bigraph Steps (the `/core` steps) | `steps` |
+
+Read `catalog` / `list_environments` before authoring a document to see which process/step classes are available and in which environment.
+
 ## Install & run
 
 ```bash

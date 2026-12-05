@@ -91,6 +91,19 @@ class _FakeSession:
     def status(self, simulation_id):
         return {"status": "completed", "id": simulation_id}
 
+    # --- P2 ---
+    def simulation(self, simulation_id):
+        return {"simulation_id": simulation_id, "n_events": 3, "n_datasets": 1}
+
+    def events(self, simulation_id, *, after=None, limit=200, level=None, event=None):
+        return {"events": [{"event": "start"}], "next_cursor": None, "after": after, "level": level}
+
+    def catalog(self):
+        return [{"entry": "viva_cobra.processes.fba.FBAStep", "level": "tested"}]
+
+    def steps(self):
+        return [{"name": "RAMEmitter"}]
+
 
 @pytest.fixture(autouse=True)
 def _patch_session(monkeypatch):
@@ -107,6 +120,7 @@ async def test_all_expected_tools_registered():
     async with Client(server.mcp) as c:
         names = {t.name for t in await c.list_tools()}
     assert {
+        # P1
         "whoami",
         "list_simulators",
         "list_processes",
@@ -115,6 +129,15 @@ async def test_all_expected_tools_registered():
         "fetch_results",
         "list_simulations",
         "cancel_simulation",
+        # P2
+        "simulation_detail",
+        "simulation_events",
+        "simulation_trace",
+        "list_datasets",
+        "fetch_dataset",
+        "catalog",
+        "list_environments",
+        "list_steps",
     } <= names
 
 
@@ -135,3 +158,17 @@ async def test_simulation_status_tool():
 async def test_run_simulation_missing_document_errors():
     with pytest.raises(Exception):
         await _call("run_simulation", {"document_path": "/no/such/file.json"})
+
+
+@pytest.mark.asyncio
+async def test_catalog_tool():
+    res = await _call("catalog")
+    assert res.data["catalog"] == [{"entry": "viva_cobra.processes.fba.FBAStep", "level": "tested"}]
+
+
+@pytest.mark.asyncio
+async def test_simulation_events_tool_passes_filters():
+    res = await _call("simulation_events", {"simulation_id": 7, "after": 5, "level": "error"})
+    assert res.data["simulation_id"] == 7
+    assert res.data["events"]["after"] == 5
+    assert res.data["events"]["level"] == "error"
