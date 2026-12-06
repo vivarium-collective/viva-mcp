@@ -44,11 +44,43 @@ mcp = FastMCP(
 )
 
 
+def _token_from_request() -> str | None:
+    """The compose-api bearer token carried by the incoming HTTP request, if any.
+
+    This is what makes a hosted HTTP deployment multi-user: each client sends its
+    own ``Authorization: Bearer <token>`` and the server acts as *that* user for the
+    duration of the call, instead of a single shared service token. FastMCP strips
+    ``authorization`` from its forwarded header set by default, so it is opted back
+    in explicitly. Returns ``None`` under stdio or when no auth header is present
+    (``get_http_headers`` yields an empty dict when there is no live HTTP request),
+    so local/stdio use cleanly falls back to the environment token.
+    """
+    try:
+        from fastmcp.server.dependencies import get_http_headers
+    except Exception:
+        return None
+    try:
+        headers = get_http_headers(include={"authorization"})
+    except Exception:
+        return None
+    auth = (headers.get("authorization") or "").strip()
+    if not auth:
+        return None
+    if auth[:7].lower() == "bearer ":
+        auth = auth[7:].strip()
+    return auth or None
+
+
 def _session() -> ComposeSession:
-    """A compose-api session configured from the environment."""
+    """A compose-api session.
+
+    Token resolution is per-request first: a bearer token on the incoming HTTP
+    request wins (the hosted, multi-user path), else ``COMPOSE_API_TOKEN`` from the
+    environment (stdio / single-identity local use), else anonymous (public runs).
+    """
     return ComposeSession(
         base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL),
-        token=os.getenv("COMPOSE_API_TOKEN") or None,
+        token=_token_from_request() or os.getenv("COMPOSE_API_TOKEN") or None,
     )
 
 
@@ -102,6 +134,11 @@ def whoami() -> dict:
     """
     with _session() as s:
         out: dict[str, Any] = {"base_url": os.getenv("COMPOSE_API_URL", DEFAULT_URL)}
+        out["token_source"] = (
+            "request" if _token_from_request()
+            else "env" if os.getenv("COMPOSE_API_TOKEN")
+            else "anonymous"
+        )
         try:
             out["principal"] = _jsonable(s.whoami())
         except Exception as e:  # anonymous sessions may not resolve a principal
@@ -325,9 +362,10 @@ def main() -> None:
     ``VIVA_MCP_TRANSPORT=http``) for the hosted path (RFC-0009 P3) that claude.ai
     Chat and other remote MCP clients connect to over a fixed ``https://`` URL.
 
-    Auth still comes from the environment (``COMPOSE_API_TOKEN``), so a hosted
-    deployment is single-identity or anonymous for now; per-request token
-    passthrough is a follow-up.
+    Auth is per-request first: over the HTTP transports a client's own
+    ``Authorization: Bearer <token>`` header identifies it to compose-api (so one
+    hosted deployment serves many users), falling back to ``COMPOSE_API_TOKEN`` from
+    the environment (stdio / single-identity local use), else anonymous public runs.
     """
     import argparse
 

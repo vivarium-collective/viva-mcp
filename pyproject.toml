@@ -1,6 +1,6 @@
 [project]
 name = "viva-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "An MCP server fronting compose-api: run process-bigraph composites (run/status/fetch) from any MCP client without a local Workbench."
 license = "Apache-2.0"
 readme = "README.md"

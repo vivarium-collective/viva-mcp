@@ -60,18 +60,20 @@ viva-mcp --transport http --host 0.0.0.0 --port 8000   # serves at http://<host>
 
 All of these are also environment variables (`VIVA_MCP_TRANSPORT`, `VIVA_MCP_HOST`,
 `VIVA_MCP_PORT` — `PORT` is honored too — and `VIVA_MCP_PATH`), so a container just
-sets `VIVA_MCP_TRANSPORT=http`. Auth still comes from `COMPOSE_API_TOKEN` in the
-environment, so a hosted instance is single-identity or anonymous for now;
-per-request token passthrough is a follow-up.
+sets `VIVA_MCP_TRANSPORT=http`. Over the HTTP transports auth is **per-request**:
+each client's own `Authorization: Bearer <token>` header identifies it to
+compose-api, so one hosted instance serves many users. With no such header the
+server falls back to `COMPOSE_API_TOKEN` from the environment (the stdio /
+single-identity path), else anonymous public runs.
 
 ## Configuration (environment)
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `COMPOSE_API_URL` | `https://compose.cam.uchc.edu` | compose-api base URL (point at a local instance for dev) |
-| `COMPOSE_API_TOKEN` | *(unset)* | Bearer token. Omit to run **anonymously** — anonymous runs are public. |
+| `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** — anonymous runs are public. Ignored for a request that carries its own `Authorization` header. |
 
-Without a token the server runs anonymously (public runs). To run as yourself, obtain a token via the compose-api CLI (`compose-api auth login`, then an automation token) and set `COMPOSE_API_TOKEN`. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
+Token precedence per call: a client's `Authorization: Bearer <token>` on the incoming HTTP request (hosted multi-user), else `COMPOSE_API_TOKEN` from the environment (stdio / local), else anonymous (public runs). To run as yourself locally, obtain a token via the compose-api CLI (`compose-api auth login`, then an automation token) and set `COMPOSE_API_TOKEN`. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
 
 ## Develop
 
@@ -86,9 +88,10 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core — 16 tools, validated live (anonymously)
 against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
-in (RFC-0009 P3), and the connector is bundled in the `viva` plugin for Claude Code /
-Cowork over stdio (P4). Remaining: deploy the HTTP transport at a public URL (with
-per-request token passthrough) and list it so claude.ai Chat picks it up.
+in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
+as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
+over stdio (P4). Remaining: deploy the HTTP transport at a public URL and list it so
+claude.ai Chat picks it up.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) or `.omex`. A `.pbg` that references an external model file needs an
