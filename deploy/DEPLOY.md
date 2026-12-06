@@ -75,7 +75,8 @@ Token resolution is **per request first**, so one deployment supports all three:
    login yields an Auth0 token compose-api already accepts) and Claude's client must
    be registered (published-client CIMD, DCR, or a registered app). That is a
    FastMCP remote-auth config + an Auth0 app registration — **scope it with the
-   compose-api/Auth0 owners**, it is not just the header read.
+   compose-api/Auth0 owners**, it is not just the header read. Full wiring + the
+   exact Auth0 ask-list: [`OAUTH.md`](OAUTH.md).
 
 Recommended rollout: launch **anonymous** (or a shared static token for a private
 pilot) to validate end-to-end — both ship today. Then add **per-user OAuth** as a
@@ -95,3 +96,9 @@ redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
 Pin to a released version. Build from a checked-out tag, or swap the compose
 `build:` for `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` once images are
 published. Current: **0.1.1** (adds per-request token passthrough).
+
+## Listing it
+
+Once the endpoint is live, submit it to the connector directory and add the
+one-click button — copy-ready fields and the pre-submission checklist are in
+[`DIRECTORY.md`](DIRECTORY.md).
