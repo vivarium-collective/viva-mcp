@@ -60,18 +60,27 @@ Token resolution is **per request first**, so one deployment supports all three:
 
 1. **Anonymous (default).** No token anywhere → compose-api runs anonymously
    (public). Zero onboarding; all runs public and share the anonymous quota.
-2. **Shared service token.** Set `COMPOSE_API_TOKEN` on the container → every Chat
-   run is attributed to that one account. Zero user onboarding; no per-user
-   privacy. Keep the token in a secret, not the image.
-3. **Per-user (recommended once confirmed).** Each client sends its own
-   `Authorization: Bearer <token>`; the server acts as that user for the call
-   (supported since 0.1.1). Proper attribution and private runs. Whether claude.ai
-   injects a per-user token into a remote connector (OAuth vs static header) is the
-   one thing to confirm at directory-submission time.
+   Maps to claude.ai's **"no authentication"** connector mode. Works today.
+2. **Shared static token.** Set `COMPOSE_API_TOKEN` on the container, **or** have
+   the connector owner configure a static `Authorization: Bearer <token>` header in
+   claude.ai (its **"static credential"** mode) — the server forwards it. Either way
+   every Chat run is attributed to that one account. Zero user onboarding; no
+   per-user privacy. Keep the token in a secret, not the image. Works today.
+3. **Per-user OAuth (follow-on).** claude.ai supports per-user auth via **OAuth 2.0
+   authorization-code + PKCE** (members click *Connect* and sign in; redirect
+   `https://claude.ai/api/mcp/auth_callback`; `client_credentials` is not supported).
+   The 0.1.1 per-request passthrough already forwards whatever bearer the request
+   carries — but to make that bearer a *per-user* token this server must advertise
+   **OAuth resource-server metadata pointing at compose-api's Auth0** (so Claude's
+   login yields an Auth0 token compose-api already accepts) and Claude's client must
+   be registered (published-client CIMD, DCR, or a registered app). That is a
+   FastMCP remote-auth config + an Auth0 app registration — **scope it with the
+   compose-api/Auth0 owners**, it is not just the header read.
 
-Recommended rollout: launch **anonymous** (or a shared token for a private pilot)
-to validate end-to-end, then move to **per-user** once the connector-auth path is
-confirmed. No redeploy needed to switch — it is request-driven.
+Recommended rollout: launch **anonymous** (or a shared static token for a private
+pilot) to validate end-to-end — both ship today. Then add **per-user OAuth** as a
+follow-on once the Auth0 resource-server wiring is in place. Tiers 1–2 need no
+redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
 
 ## Health & observability
 
