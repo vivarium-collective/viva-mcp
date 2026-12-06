@@ -209,3 +209,67 @@ def test_main_http_transport_from_env(monkeypatch):
     server.main()
     assert calls["kw"]["transport"] == "http"
     assert calls["kw"]["port"] == 7070
+
+
+# --- per-request token passthrough (RFC-0009 P3) ---------------------------
+
+# autouse _patch_session swaps server._session per-test; keep the real one to
+# exercise its actual token-resolution precedence.
+_REAL_SESSION = server._session
+
+def _patch_headers(monkeypatch, headers):
+    """Stand in for FastMCP's request-header accessor (what a live HTTP request
+    would expose); an empty dict models stdio / no active request."""
+    import fastmcp.server.dependencies as deps
+    monkeypatch.setattr(deps, "get_http_headers", lambda **kw: dict(headers))
+
+
+def test_token_from_request_none_without_http(monkeypatch):
+    _patch_headers(monkeypatch, {})
+    assert server._token_from_request() is None
+
+
+def test_token_from_request_strips_bearer(monkeypatch):
+    _patch_headers(monkeypatch, {"authorization": "Bearer abc.def"})
+    assert server._token_from_request() == "abc.def"
+
+
+def test_token_from_request_accepts_raw_token(monkeypatch):
+    _patch_headers(monkeypatch, {"authorization": "rawtoken123"})
+    assert server._token_from_request() == "rawtoken123"
+
+
+def _record_session_token(monkeypatch):
+    captured = {}
+
+    def _fake_ctor(*, base_url, token):
+        captured["base_url"] = base_url
+        captured["token"] = token
+        return _FakeSession()
+
+    monkeypatch.setattr(server, "ComposeSession", _fake_ctor)
+    return captured
+
+
+def test_session_prefers_request_token_over_env(monkeypatch):
+    monkeypatch.setenv("COMPOSE_API_TOKEN", "env-token")
+    monkeypatch.setattr(server, "_token_from_request", lambda: "req-token")
+    captured = _record_session_token(monkeypatch)
+    _REAL_SESSION()
+    assert captured["token"] == "req-token"
+
+
+def test_session_falls_back_to_env_token(monkeypatch):
+    monkeypatch.setenv("COMPOSE_API_TOKEN", "env-token")
+    monkeypatch.setattr(server, "_token_from_request", lambda: None)
+    captured = _record_session_token(monkeypatch)
+    _REAL_SESSION()
+    assert captured["token"] == "env-token"
+
+
+def test_session_anonymous_when_no_token(monkeypatch):
+    monkeypatch.delenv("COMPOSE_API_TOKEN", raising=False)
+    monkeypatch.setattr(server, "_token_from_request", lambda: None)
+    captured = _record_session_token(monkeypatch)
+    _REAL_SESSION()
+    assert captured["token"] is None
