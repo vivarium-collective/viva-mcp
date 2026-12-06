@@ -91,7 +91,8 @@ against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now b
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). Remaining: deploy the HTTP transport at a public URL and list it so
-claude.ai Chat picks it up.
+claude.ai Chat picks it up — see [`deploy/DEPLOY.md`](deploy/DEPLOY.md) for a
+container + reverse-proxy recipe (intended to run co-located with compose-api).
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) or `.omex`. A `.pbg` that references an external model file needs an

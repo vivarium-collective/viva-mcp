@@ -1,0 +1,28 @@
+# Drop-in service for a host that already runs compose-api via docker compose.
+# Add this service to the existing stack (or `docker compose -f` it alongside),
+# then point a TLS-terminating reverse proxy (nginx/Caddy/Traefik) at it so the
+# public URL is https://<host>/mcp.
+#
+# Auth: anonymous by default. Uncomment COMPOSE_API_TOKEN for a shared-service
+# -token tier, or leave it unset and let each client send its own
+# `Authorization: Bearer <token>` (per-user passthrough — see DEPLOY.md).
+
+services:
+  viva-mcp:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    # Or use a published image instead of building:
+    # image: ghcr.io/vivarium-collective/viva-mcp:0.1.1
+    restart: unless-stopped
+    environment:
+      # Point at the INTERNAL compose-api service when co-located (lower latency,
+      # no public round-trip), e.g. http://compose-api:8080 — else the public URL.
+      COMPOSE_API_URL: https://compose.cam.uchc.edu
+      VIVA_MCP_TRANSPORT: http
+      VIVA_MCP_HOST: 0.0.0.0
+      VIVA_MCP_PORT: "8000"
+      VIVA_MCP_PATH: /mcp
+      # COMPOSE_API_TOKEN: ${VIVA_MCP_SERVICE_TOKEN}   # optional shared-token tier
+    ports:
+      - "8000:8000"   # reverse-proxy TLS terminates in front of this
