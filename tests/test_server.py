@@ -138,6 +138,11 @@ async def test_all_expected_tools_registered():
         "catalog",
         "list_environments",
         "list_steps",
+        # curated public models (runnable without an account)
+        "search_biosimulations",
+        "run_biosimulations_project",
+        "search_biomodels",
+        "run_biomodel",
     } <= names
 
 
@@ -158,6 +163,65 @@ async def test_simulation_status_tool():
 async def test_run_simulation_missing_document_errors():
     with pytest.raises(Exception):
         await _call("run_simulation", {"document_path": "/no/such/file.json"})
+
+
+def _rejecting_session(monkeypatch, error):
+    """A session whose ``simulators()`` fails with ``error``, a real compose-api client exception."""
+
+    class Rejecting(_FakeSession):
+        def simulators(self):
+            raise error
+
+    monkeypatch.setattr(server, "_session", lambda: Rejecting())
+
+
+def _bad_request(detail, api_message=None):
+    from compose_api_client.ext import BadRequest
+
+    error = BadRequest(400, detail, "the API rejected the request as invalid (HTTP 400 from POST /simulation/run)")
+    error.api_message = api_message
+    return error
+
+
+@pytest.mark.asyncio
+async def test_rejection_reports_compose_api_violations(monkeypatch):
+    # Live 2026-12-07: a composite naming a class its environment lacks came back as a bare
+    # "rejected the request as invalid (HTTP 400)"; the reason was dropped.
+    violation = {"address": "local:viva_basic_processes.time_series.TimeSeriesStep",
+                 "reason": "not among the classes mash-0a364f43c1 provides"}
+    _rejecting_session(monkeypatch, _bad_request(
+        {"message": "the composite names processes this service will not run", "violations": [violation] * 7}))
+    with pytest.raises(Exception) as info:
+        await _call("list_simulators")
+    text = str(info.value)
+    assert "HTTP 400" in text
+    assert "the composite names processes this service will not run" in text
+    assert "not among the classes mash-0a364f43c1 provides" in text
+    assert text.count("TimeSeriesStep") == 5  # capped, as compose-api's CLI caps them
+
+
+@pytest.mark.asyncio
+async def test_rejection_reports_compose_api_message(monkeypatch):
+    _rejecting_session(monkeypatch, _bad_request("unsupported file type .txt", api_message="unsupported file type .txt"))
+    with pytest.raises(Exception) as info:
+        await _call("list_simulators")
+    assert "- unsupported file type .txt" in str(info.value)
+
+
+@pytest.mark.asyncio
+async def test_rejection_never_shows_other_response_text(monkeypatch):
+    # A proxy's page (not compose-api's own detail) must not reach the caller.
+    _rejecting_session(monkeypatch, _bad_request("<html>nginx 400 secret-ish page</html>"))
+    with pytest.raises(Exception) as info:
+        await _call("list_simulators")
+    assert "HTTP 400" in str(info.value)
+    assert "nginx" not in str(info.value)
+
+
+def test_rejection_lines_escape_control_characters():
+    lines = server._rejection_lines(_bad_request({"message": "bad\x1b[31m", "violations": ["x" * 900]}))
+    assert lines[0] == "bad\\x1b[31m"
+    assert len(lines[1]) == server._MAX_REJECTION_CHARS and lines[1].endswith("…")
 
 
 @pytest.mark.asyncio

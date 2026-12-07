@@ -1,0 +1,496 @@
+"""Hosted mode: the safety guards, the anonymous/account split, and the request policy.
+
+These run over FastMCP's real HTTP stack (``asgi_client``) with the server's real middleware, so the
+bearer header is read by the real ``get_http_headers(include={"authorization"})`` and reaches the
+real ``_session()``. Only compose-api itself is replaced (``ComposeSession``), because the claims
+under test are about this server, not the remote service.
+"""
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastmcp import Client
+import time
+
+import anyio
+from compose_api_client.ext import AuthError, NetworkError, NotFound, UncertainOutcomeError
+from fastmcp.utilities.tests import asgi_client
+
+from viva_mcp import server
+
+DOC = '{"state": {"a": {"_type": "process", "address": "local:Example"}}}'
+
+
+class _Compose:
+    """Stands in for compose-api: records each session's token and each call."""
+
+    sessions: list[dict] = []
+    calls: list[tuple] = []
+
+    def __init__(self, *, base_url, token):
+        _Compose.sessions.append({"base_url": base_url, "token": token})
+        self.base_url, self.token = base_url, token
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def whoami(self):
+        # GET /auth/me: compose-api answers 401 to a token it does not accept.
+        _Compose.calls.append(("whoami", self.token))
+        if self.token is None or self.token.startswith("made-up"):
+            raise AuthError("compose-api rejected the credentials (HTTP 401)")
+        return {"subject": self.token}
+
+    def submit(self, document, **kw):
+        path = Path(document)
+        _Compose.calls.append(("submit", path.name, path.read_text(), kw))
+        return SimpleNamespace(simulation_database_id=7)
+
+    def run_biomodel(self, model_id, **kw):
+        _Compose.calls.append(("run_biomodel", model_id, kw))
+        if model_id == "MISSING":
+            raise NotFound(404, "no such model")
+        if model_id == "UNCERTAIN":
+            # The client's answer when a non-replayable POST times out after it may have arrived.
+            raise UncertainOutcomeError("the submission may have reached compose-api")
+        if model_id == "SLOW3":
+            time.sleep(0.4)  # compose-api takes a while; the caller gives up meanwhile
+            model_id = "TASKS3"
+        # One run per solver and per SED-ML task: "TASKS3" has three tasks, one solver each.
+        runs = 3 if model_id == "TASKS3" else 1
+        members = [SimpleNamespace(simulation_id=11 + i, solver="copasi") for i in range(runs)]
+        return SimpleNamespace(comparisons=[SimpleNamespace(comparison_id=3, members=members)])
+
+    def status(self, simulation_id):
+        return {"status": "completed", "id": simulation_id}
+
+    def run_biosimulations_project(self, project_id, **kw):
+        _Compose.calls.append(("run_biosimulations_project", project_id, kw))
+        return SimpleNamespace(comparisons=[])
+
+    def catalog(self):
+        _Compose.calls.append(("catalog",))
+        if self.base_url.startswith("http://api.internal"):
+            raise NetworkError(f"cannot reach {self.base_url}: could not connect to the API at {self.base_url}")
+        return [{"entry": "viva_cobra.processes.fba.FBAStep"}]
+
+    def results(self, simulation_id):
+        _Compose.calls.append(("results", simulation_id))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("simulation.pbg", '{"ok": true}')
+            z.writestr("big.json", "x" * 5000)
+            z.writestr("blob.bin", b"\xff\xfe\x00\x01")
+        return buf.getvalue()
+
+    def download(self, *a, **kw):
+        raise AssertionError("a hosted server must not write results to its own disk")
+
+    def dataset(self, dataset_id):
+        return SimpleNamespace(size_bytes=10**9 if dataset_id == "huge" else 11)
+
+    def dataset_content(self, dataset_id):
+        _Compose.calls.append(("dataset_content", dataset_id))
+        return b"time,x\n0,1\n"
+
+    def download_dataset(self, *a, **kw):
+        raise AssertionError("a hosted server must not write datasets to its own disk")
+
+
+@pytest.fixture(autouse=True)
+def _hosted(monkeypatch):
+    _Compose.sessions = []
+    _Compose.calls = []
+    monkeypatch.setattr(server, "ComposeSession", _Compose)
+    monkeypatch.delenv("COMPOSE_API_TOKEN", raising=False)
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "1")
+    monkeypatch.setenv("VIVA_MCP_PUBLIC_COMPOSE_URL", "https://compose.example.org")
+
+
+def _calls(kind):
+    return [c for c in _Compose.calls if c[0] == kind]
+
+
+# --- filesystem guards ------------------------------------------------------------------------
+
+
+async def test_hosted_never_reads_a_caller_named_path(tmp_path):
+    """Falsifies: a hosted server uploads a file from its own disk named by the caller.
+
+    This is the exfiltration hole in 0.1.x: run_simulation(document_path="/proc/self/environ")
+    would have sent the server's environment, service token included, to compose-api as a public run.
+    """
+    secret = tmp_path / "secret.env"
+    secret.write_text("COMPOSE_API_TOKEN=do-not-leak")
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        with pytest.raises(Exception, match="cannot read files from your machine"):
+            await c.call_tool("run_simulation", {"document_path": str(secret)})
+    assert _calls("submit") == []
+
+
+async def test_hosted_refuses_wait():
+    """Falsifies: a hosted caller can hold a server worker for the length of a run."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer t"}) as c:
+        with pytest.raises(Exception, match="runs are detached"):
+            await c.call_tool("run_simulation", {"document": DOC, "wait": True})
+    assert _calls("submit") == []
+
+
+async def test_hosted_fetch_results_inline_and_never_writes(monkeypatch):
+    """Falsifies: hosted fetch_results writes to the server's disk or returns a server-local path."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_results", {"simulation_id": 5})).data
+        with pytest.raises(Exception, match="cannot write to your machine"):
+            await c.call_tool("fetch_results", {"simulation_id": 5, "dest_dir": "/tmp/x"})
+    files = {f["name"]: f for f in res["files"]}
+    assert files["simulation.pbg"]["content"] == '{"ok": true}'
+    assert files["big.json"] == {"name": "big.json", "bytes": 5000, "truncated": True}
+    assert files["blob.bin"]["binary"] is True
+    assert "path" not in res
+    assert res["download_url"] == "https://compose.example.org/results/simulation/results/file?simulation_id=5"
+
+
+async def test_fetch_results_inlines_smallest_first_and_picks_named_files(monkeypatch):
+    """Falsifies: one large file crowds every other file out of the inline budget, or a caller
+    cannot ask for a particular file."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "5100")
+    async with asgi_client(server.mcp) as c:
+        default = (await c.call_tool("fetch_results", {"simulation_id": 5})).data
+        picked = (await c.call_tool("fetch_results", {"simulation_id": 5, "files": ["big.json"]})).data
+    assert [f["name"] for f in default["files"]] == ["blob.bin", "simulation.pbg", "big.json"]
+    assert "content" in {f["name"]: f for f in default["files"]}["simulation.pbg"]
+    picked_by_name = {f["name"]: f for f in picked["files"]}
+    assert picked_by_name["big.json"]["content"] == "x" * 5000
+    assert "content" not in picked_by_name["simulation.pbg"]
+
+
+async def test_whoami_anonymous_reports_no_principal_error():
+    async with asgi_client(server.mcp) as c:
+        who = (await c.call_tool("whoami")).data
+    assert (who["hosted"], who["token_source"], who["principal"]) == (True, "anonymous", None)
+    assert "principal_error" not in who
+
+
+async def test_hosted_fetch_dataset_inline_and_never_writes():
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_dataset", {"dataset_id": "abc"})).data
+        with pytest.raises(Exception, match="cannot write to your machine"):
+            await c.call_tool("fetch_dataset", {"dataset_id": "abc", "dest_dir": "/tmp/x"})
+    assert res["content"] == "time,x\n0,1\n"
+    assert res["download_url"] == "https://compose.example.org/datasets/abc/content"
+
+
+# --- anonymous vs account -------------------------------------------------------------------
+
+
+async def test_anonymous_upload_refused_but_curated_runs_allowed():
+    """Falsifies: an anonymous hosted caller can upload an arbitrary composite."""
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match="needs a compose-api account"):
+            await c.call_tool("run_simulation", {"document": DOC})
+        res = (await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})).data
+    assert _calls("submit") == []
+    assert res["simulation_ids"] == [11]
+    assert _calls("run_biomodel")[0][2]["tags"] == ("viva-mcp",)
+
+
+async def test_bearer_header_uploads_content_as_that_user():
+    """Falsifies: the request's bearer token is not what reaches compose-api (e.g. if the
+    ``include={"authorization"}`` opt-in were dropped, FastMCP would strip the header and the
+    upload would be refused as anonymous). Also checks the content travels as a .pbg file the
+    server owns, tagged viva-mcp."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("run_simulation", {"document": DOC})).data
+    assert res["simulation_id"] == 7
+    [(_, name, text, kw)] = _calls("submit")
+    assert (name, text, kw["tags"]) == ("composite.pbg", DOC, ("viva-mcp",))
+    assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+async def test_document_must_be_json():
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer t"}) as c:
+        with pytest.raises(Exception, match="not valid JSON"):
+            await c.call_tool("run_simulation", {"document": "not json"})
+
+
+async def test_stdio_mode_keeps_local_paths(monkeypatch, tmp_path):
+    """Falsifies: the hosted guards changed local (stdio) behaviour."""
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
+    doc = tmp_path / "model.pbg"
+    doc.write_text(DOC)
+    async with Client(server.mcp) as c:
+        res = (await c.call_tool("run_simulation", {"document_path": str(doc)})).data
+    assert res["simulation_id"] == 7
+    assert _calls("submit")[0][1] == "model.pbg"
+
+
+# --- request policy (the real middleware, installed as main() installs it) --------------------
+
+
+async def test_rate_limit_anonymous_shared_and_only_accepted_tokens_get_their_own(monkeypatch):
+    """Falsifies: anonymous traffic is unlimited; a made-up bearer string buys a fresh allowance
+    (review finding 3); or an anonymous flood blocks a caller whose token compose-api accepted."""
+    monkeypatch.setenv("VIVA_MCP_ANON_RPS", "0.001")
+    monkeypatch.setenv("VIVA_MCP_ANON_BURST", "8")
+    monkeypatch.setenv("VIVA_MCP_RATE_RPS", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RATE_BURST", "30")
+    server._install_hosted_middleware(server.mcp)
+    # A real account verifies once (a call to compose-api's /auth/me), then has its own bucket.
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer someone"}) as c:
+        await c.call_tool("catalog")
+    assert _calls("whoami") == [("whoami", "someone")]
+    with pytest.raises(Exception, match="Rate limit exceeded for anonymous callers"):
+        async with asgi_client(server.mcp) as c:
+            for _ in range(10):
+                await c.call_tool("catalog")
+    # A token compose-api rejects counts as anonymous: the shared bucket is empty, so it is refused.
+    with pytest.raises(Exception, match="Rate limit exceeded for anonymous callers"):
+        async with asgi_client(server.mcp, headers={"Authorization": "Bearer made-up-1"}) as c:
+            await c.call_tool("catalog")
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer someone"}) as c:
+        await c.call_tool("catalog")
+    assert _calls("whoami") == [("whoami", "someone")]  # accepted once, remembered
+
+
+async def test_verified_token_has_its_own_limit(monkeypatch):
+    """Falsifies: an accepted token is never limited once it leaves the anonymous bucket."""
+    monkeypatch.setenv("VIVA_MCP_RATE_RPS", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RATE_BURST", "4")
+    server._install_hosted_middleware(server.mcp)
+    with pytest.raises(Exception, match="Rate limit exceeded for this token"):
+        async with asgi_client(server.mcp, headers={"Authorization": "Bearer someone"}) as c:
+            for _ in range(10):
+                await c.call_tool("catalog")
+
+
+async def test_run_budget_charges_every_run_a_call_starts(monkeypatch):
+    """Falsifies: the budget counts calls, not runs (review finding 1). A curated model runs once
+    per solver and SED-ML task; one call that starts three runs spends three."""
+    monkeypatch.setenv("VIVA_MCP_RUNS_PER_HOUR", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RUN_BURST", "3")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("run_biomodel", {"model_id": "TASKS3"})).data
+        assert len(res["simulation_ids"]) == 3
+        with pytest.raises(Exception, match="simulation budget is used up"):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+    assert [c[1] for c in _calls("run_biomodel")] == ["TASKS3"]
+
+
+async def test_run_budget_refunds_calls_that_start_nothing(monkeypatch):
+    """Falsifies: failed run calls spend the budget (review finding 2), so a trickle of bad calls
+    holds the whole server at zero while leaving no tagged runs behind."""
+    monkeypatch.setenv("VIVA_MCP_RUNS_PER_HOUR", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RUN_BURST", "1")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        for _ in range(3):
+            with pytest.raises(Exception, match="nothing was found|404|no such model"):
+                await c.call_tool("run_biomodel", {"model_id": "MISSING"})
+        await c.call_tool("run_biosimulations_project", {"project_id": "no-comparisons"})  # 0 runs
+        await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+        with pytest.raises(Exception, match="simulation budget is used up"):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+
+
+def _policy():
+    [policy] = [m for m in server.mcp.middleware if isinstance(m, server._HostedPolicy)]
+    return policy
+
+
+async def test_run_budget_charges_runs_of_a_cancelled_call(monkeypatch):
+    """Falsifies: a caller who cancels a run call mid-flight pays one run for many (second review,
+    finding 1). The tool's thread finishes and starts its runs whatever the caller does."""
+    monkeypatch.setenv("VIVA_MCP_RUNS_PER_HOUR", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RUN_BURST", "5")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        with anyio.move_on_after(0.1):
+            await c.call_tool("run_biomodel", {"model_id": "SLOW3"})
+        await anyio.sleep(0.6)  # the tool's thread completes: three runs started
+    assert _policy().budget.tokens <= 2.01
+
+
+async def test_run_budget_keeps_the_charge_when_the_outcome_is_uncertain(monkeypatch):
+    """Falsifies: a submission that may have started runs is refunded (second review, finding 2)."""
+    monkeypatch.setenv("VIVA_MCP_RUNS_PER_HOUR", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RUN_BURST", "1")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match="may have reached"):
+            await c.call_tool("run_biomodel", {"model_id": "UNCERTAIN"})
+        with pytest.raises(Exception, match="simulation budget is used up"):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+
+
+async def test_waiting_fetches_do_not_hold_worker_threads(monkeypatch):
+    """Falsifies: fetches queued for a download slot occupy the shared worker-thread pool, so
+    unrelated tools stall (second review, finding 3)."""
+    monkeypatch.setenv("VIVA_MCP_FETCH_CONCURRENCY", "1")
+    monkeypatch.setattr(server, "_FETCH_WAIT", 2.0)
+    server._install_hosted_middleware(server.mcp)
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    monkeypatch.setattr(limiter, "total_tokens", 4)
+    release = anyio.Event()
+    original = _Compose.results
+
+    def slow_results(self, simulation_id):
+        anyio.from_thread.run(release.wait)  # holds the only download slot until released
+        return original(self, simulation_id)
+
+    monkeypatch.setattr(_Compose, "results", slow_results)
+    async with asgi_client(server.mcp) as c:
+        async with anyio.create_task_group() as tg:
+            for i in range(6):
+                tg.start_soon(_ignore_errors, c.call_tool("fetch_results", {"simulation_id": i}))
+            await anyio.sleep(0.2)
+            try:
+                with anyio.fail_after(1.0):  # not starved by the fetches waiting for a slot
+                    await c.call_tool("simulation_status", {"simulation_id": 1})
+            finally:
+                release.set()
+
+
+async def _ignore_errors(awaitable):
+    try:
+        await awaitable
+    except Exception:
+        pass
+
+
+async def test_rejected_token_is_checked_once_not_per_request(monkeypatch):
+    """Falsifies: every request carrying a made-up token makes compose-api check it again
+    (second review, finding 4)."""
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer made-up-2"}) as c:
+        for _ in range(5):
+            await c.call_tool("catalog")
+    assert len(_calls("whoami")) == 1
+
+
+async def test_hosted_fetch_dataset_too_large_is_not_downloaded():
+    """Falsifies: a hosted server pulls an advertised-huge dataset into memory (review finding 4)."""
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_dataset", {"dataset_id": "huge"})).data
+    assert (res["bytes"], res["truncated"]) == (10**9, True)
+    assert "content" not in res and _calls("dataset_content") == []
+
+
+async def test_hosted_fetches_refuse_when_every_slot_is_busy(monkeypatch):
+    """Falsifies: concurrent hosted downloads are unbounded (review finding 4)."""
+    monkeypatch.setattr(server, "_FETCH_WAIT", 0.05)
+    server._install_hosted_middleware(server.mcp)
+    slots = _policy().fetch_slots
+    for _ in range(2):  # VIVA_MCP_FETCH_CONCURRENCY defaults to 2
+        await slots.acquire()
+    try:
+        async with asgi_client(server.mcp) as c:
+            with pytest.raises(Exception, match="busy fetching other results"):
+                await c.call_tool("fetch_results", {"simulation_id": 5})
+    finally:
+        for _ in range(2):
+            slots.release()
+    assert _calls("results") == []
+
+
+async def test_internal_compose_address_never_reaches_the_caller(monkeypatch):
+    """Falsifies: an in-cluster compose-api address leaks in whoami or an error (review finding 11)."""
+    monkeypatch.setenv("COMPOSE_API_URL", "http://api.internal:8000")
+    async with asgi_client(server.mcp) as c:
+        who = (await c.call_tool("whoami")).data
+        with pytest.raises(Exception) as info:
+            await c.call_tool("catalog")
+    assert who["base_url"] == "https://compose.example.org"
+    assert "api.internal" not in str(info.value)
+    assert "cannot reach https://compose.example.org" in str(info.value)
+
+
+async def test_tool_call_log_escapes_caller_supplied_names(caplog):
+    """Falsifies: a caller can forge log lines through the tool name (review finding 10)."""
+    server._install_hosted_middleware(server.mcp)
+    caplog.set_level("INFO", logger="viva_mcp")
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception):
+            await c.call_tool("catalog\ntool_call tool=forged caller=token")
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tool_call")]
+    assert "\n" not in line and "\\n" in line
+
+
+def test_main_warns_when_a_server_token_is_set_in_hosted_mode(monkeypatch, caplog):
+    """Falsifies: a hosted server silently lets every anonymous caller act as its own account (finding 5)."""
+    monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("COMPOSE_API_TOKEN", "service-token")
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
+    monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
+    caplog.set_level("WARNING", logger="viva_mcp")
+    server.main()
+    assert any("COMPOSE_API_TOKEN is set on a hosted server" in r.getMessage() for r in caplog.records)
+
+
+async def test_run_budget_is_global_and_not_drained_by_refused_uploads(monkeypatch):
+    """Falsifies: run tools have no server-wide cap, or refused anonymous uploads spend it."""
+    monkeypatch.setenv("VIVA_MCP_RUNS_PER_HOUR", "0.001")
+    monkeypatch.setenv("VIVA_MCP_RUN_BURST", "1")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        for _ in range(3):
+            with pytest.raises(Exception, match="needs a compose-api account"):
+                await c.call_tool("run_simulation", {"document": DOC})
+        await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer other"}) as c:
+        with pytest.raises(Exception, match="simulation budget is used up"):
+            await c.call_tool("run_biosimulations_project", {"project_id": "Lotka-Volterra-Andrews"})
+    assert len(_calls("run_biomodel")) == 1
+    assert _calls("run_biosimulations_project") == []
+
+
+async def test_kill_switch_stops_runs_not_browsing(monkeypatch):
+    monkeypatch.setenv("VIVA_MCP_COMPUTE", "off")
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match="switched off"):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD0000000012"})
+        await c.call_tool("catalog")
+    assert _calls("run_biomodel") == []
+
+
+async def test_catalog_cached_for_anonymous_only():
+    """Falsifies: catalog responses are shared across tokens (compose-api filters by role), or
+    anonymous catalog calls all reach compose-api."""
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp) as c:
+        await c.call_tool("catalog")
+        await c.call_tool("catalog")
+    assert len(_calls("catalog")) == 1
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer t"}) as c:
+        await c.call_tool("catalog")
+        await c.call_tool("catalog")
+    assert len(_calls("catalog")) == 3
+
+
+def test_main_http_turns_on_hosted_mode_and_installs_policy_once(monkeypatch):
+    monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
+    monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
+    server.main()
+    server.main()
+    assert server._hosted()
+    assert sum(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware) == 1
+
+
+def test_main_stdio_installs_no_policy(monkeypatch):
+    monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
+    monkeypatch.setattr("sys.argv", ["viva-mcp"])
+    server.main()
+    assert not server._hosted()
+    assert not any(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware)

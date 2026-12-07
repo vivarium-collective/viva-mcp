@@ -13,62 +13,55 @@ The flow:
 
 ```
 Claude (user clicks Connect)
-  → discovers our MCP server's protected-resource metadata
+  → reads viva-mcp's protected-resource metadata (resource = https://compose.cam.uchc.edu/mcp)
   → is sent to the authorization server (compose-api's Auth0 tenant)
-  → user signs in to Auth0, consents (PKCE)
-  → Claude gets a per-user access token (audience = compose-api)
-  → Claude calls https://<HOST>/mcp with  Authorization: Bearer <user-token>
-  → viva-mcp forwards that token to compose-api   ← already works (0.1.1 passthrough)
+  → user signs in or signs up, consents (PKCE)
+  → Claude gets a per-user access token whose audience is the MCP resource
+  → Claude calls https://compose.cam.uchc.edu/mcp with  Authorization: Bearer <user-token>
+  → viva-mcp verifies it (issuer, audience, expiry, signature via Auth0's JWKS)
+  → and forwards it to compose-api, which accepts that audience too
 ```
 
-The key design choice: **viva-mcp is only the OAuth *resource server*; compose-api's
-Auth0 tenant is the *authorization server*.** That way the token Claude obtains is a
-real compose-api/Auth0 token, so the existing per-request passthrough needs no change
-to the call path — compose-api accepts the user's token as it already does for the
-compose-api CLI. We do **not** build our own identity store.
+**viva-mcp is only the OAuth *resource server*; compose-api's Auth0 tenant is the
+*authorization server*.** Users sign in with the same accounts compose-api's web UI and
+CLI use, so this is compose-api's vetting, not a new identity store.
 
-## viva-mcp side (our work — FastMCP remote auth)
+**The audience.** MCP clients ask for a token *for the MCP server* (RFC 8707 resource
+indicator), and FastMCP's `Auth0MCPProvider` binds the audience it accepts to the server's
+resource URL. compose-api today verifies one audience, `https://api.compose.cam.uchc.edu`
+(`compose_api/authentication.py`, `kustomize/config/compose-api-rke/api.env`). So the token
+Claude gets carries `aud = https://compose.cam.uchc.edu/mcp`, and compose-api must be told to
+accept that audience as well: a deliberate, explicit trust of tokens minted for the MCP
+resource, rather than a passthrough of tokens meant for something else.
 
-FastMCP supports acting as an OAuth-protected resource server. We add (behind a
-`VIVA_MCP_AUTH=oauth` flag, defaulting off so anonymous/static keep working):
+## viva-mcp side
 
-- **Protected-resource metadata** at `/.well-known/oauth-protected-resource`
-  advertising the Auth0 issuer as the authorization server and the resource
-  (`https://<HOST>/mcp`).
-- The **Auth0 issuer / discovery URL** and the **audience** compose-api expects, as
-  config (`VIVA_MCP_OAUTH_ISSUER`, `VIVA_MCP_OAUTH_AUDIENCE`).
-- Bearer **verification** of the incoming token against Auth0's JWKS (validate
-  issuer, audience, expiry) before forwarding. (The raw passthrough already forwards
-  it; verification is the added guard so we reject junk early.)
+`fastmcp.server.auth.providers.auth0.Auth0MCPProvider` (FastMCP's resource server for Auth0
+"Auth for MCP", DCR/CIMD), behind `VIVA_MCP_AUTH=oauth`:
 
-This is config + a FastMCP auth provider, not a custom OAuth implementation. It is
-ready to wire the moment the Auth0 values below exist; until then the flag stays off.
+- `config_url` = the tenant's `/.well-known/openid-configuration`;
+  `base_url` = `https://compose.cam.uchc.edu`. It publishes the protected-resource metadata
+  and verifies tokens against Auth0's JWKS.
+- The hosted policy then keys rate limits on the verified `sub` and lifts the
+  "anonymous runs curated models only" rule for signed-in users.
+- The path-suffixed metadata (`/.well-known/oauth-protected-resource/mcp`) has to be routed
+  to viva-mcp too: one more path on its Ingress.
 
-## What we need from the Auth0 owners (Jim / Alex)
+## What we need (Auth0 tenant owner, via auth0-pulumi; plus one compose-api change)
 
-Please provide / set up, in the compose-api Auth0 tenant:
-
-1. **Issuer / discovery URL** — `https://<tenant>.<region>.auth0.com/` (its
-   `/.well-known/openid-configuration`).
-2. **An API / audience** that represents compose-api (the `aud` value compose-api
-   validates on access tokens) — the identifier string, e.g.
-   `https://compose.cam.uchc.edu/api`.
-3. **Register Claude as an OAuth client** — one of:
-   - allow **Dynamic Client Registration (DCR)** on the tenant, **or**
-   - allow Anthropic's **published client** via its Client ID Metadata Document, **or**
-   - create an **Application** manually and share the client_id.
-   With **Authorization Code + PKCE** enabled (no client secret required for PKCE).
-4. **Allowed callback / redirect URL** on that client:
+1. **An Auth0 API** with identifier **`https://compose.cam.uchc.edu/mcp`**.
+2. **Client registration for Claude:** Dynamic Client Registration, or Client ID Metadata
+   Documents (CIMD), on the tenant; Authorization Code + PKCE; callback
    **`https://claude.ai/api/mcp/auth_callback`**.
-5. **Scopes** the user token should carry for compose-api (e.g. `openid profile`
-   plus any compose-api run/read scopes), and confirmation of **which claim maps to
-   the compose-api principal** (so a run is attributed to the right user).
-6. **Confirm** compose-api already accepts a user access token with that audience on
-   its API (it does for the CLI login) — i.e. no server-side change needed on
-   compose-api, just the token reaching it.
+3. The tenant's **Resource Parameter Compatibility Profile**, so the `resource` parameter
+   selects that API.
+4. **Scopes / roles:** whether any role (like the existing `long-runs`) should gate MCP use, and
+   confirmation that `sub` is the claim compose-api attributes runs to.
+5. **compose-api:** accept a list of audiences (`AUTH0_AUDIENCE` →
+   `https://api.compose.cam.uchc.edu` and `https://compose.cam.uchc.edu/mcp`).
 
-With 1–6 in hand we flip `VIVA_MCP_AUTH=oauth`, set the issuer/audience env, and
-redeploy — tiers 1–2 remain available for clients that don't OAuth.
+With these in place: set `VIVA_MCP_AUTH=oauth` and the discovery URL, add the metadata path to
+the Ingress, release. Anonymous browsing and curated runs stay available.
 
 ## Open confirmations
 

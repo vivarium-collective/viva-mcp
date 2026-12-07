@@ -4,7 +4,7 @@
 
 An **MCP server that fronts [compose-api](https://github.com/biosimulations/compose-api)** — the hosted cosimulation service for reproducible biological workflows. It exposes compose-api's run / status / fetch / catalog surface as MCP tools, so **any MCP client — a chat session, Claude Science, or Claude Code — can run process-bigraph composites without a local Workbench server.**
 
-This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/viva-superpowers/blob/main/docs/rfcs/RFC-0009-hosted-mcp-connector.md): a thin, stateless [FastMCP](https://github.com/jlowin/fastmcp) wrapper over the typed `compose-api-client`. compose-api runs the same `process-bigraph` / `bigraph-schema` runtime as the viva ecosystem, so it executes viva composites natively.
+This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/viva-superpowers/blob/main/docs/rfcs/RFC-0009-hosted-mcp-connector.md): a thin [FastMCP](https://github.com/jlowin/fastmcp) wrapper over the typed `compose-api-client`. compose-api runs the same `process-bigraph` / `bigraph-schema` runtime as the viva ecosystem, so it executes viva composites natively.
 
 ## Tools
 
@@ -13,13 +13,26 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
-| `run_simulation` | Submit a composite/SED-ML document (detached by default; `wait=True` to block) | `submit` / `run_and_wait` |
+| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
-| `fetch_results` | Download a finished run's results to a local file | `download` |
+| `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline with a download link (hosted) | `download` / `results` |
 | `list_simulations` | Recent runs (filter by status / only yours) | `simulations` |
 | `cancel_simulation` | Cancel a running simulation | `cancel_simulation` |
 
-Typical flow: `list_simulators` → `run_simulation(document_path=…)` → `simulation_status(id)` until terminal → `fetch_results(id)`.
+Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)`.
+
+### Curated public models (no account needed)
+
+| Tool | What it does | compose-api |
+|---|---|---|
+| `search_biosimulations` | Search the public BioSimulations project library | `biosimulations_search` |
+| `run_biosimulations_project` | Re-run a published project and compare with its published results; returns `simulation_ids` | `run_biosimulations_project` |
+| `search_biomodels` | Search BioModels (curated SBML by default) | `biomodels_search` |
+| `run_biomodel` | Run a BioModels model with one or more SED-ML solvers and compare them; returns `simulation_ids` | `run_biomodel` |
+
+These run published models with the SED-ML solvers (copasi, tellurium, vcell). Your own
+composites (`run_simulation`) can use any public, registered process class (`catalog`),
+including the viva workspaces registered on compose-api.
 
 ### Observability, datasets, and registry
 
@@ -29,7 +42,7 @@ Typical flow: `list_simulators` → `run_simulation(document_path=…)` → `sim
 | `simulation_events` | A page of a run's events (filter by level/name; paged) | `events` |
 | `simulation_trace` | A run's execution trace as a tree of spans | `trace` |
 | `list_datasets` | Data files a run (or the caller) advertised | `datasets` |
-| `fetch_dataset` | Download one dataset file locally | `download_dataset` |
+| `fetch_dataset` | One dataset file: written locally (stdio), or returned inline with a download link (hosted) | `download_dataset` / `dataset_content` |
 | `catalog` | The registry — entries, curation level, providing environments | `catalog` |
 | `list_environments` | The environments documents run in | `environments` |
 | `list_steps` | Registered process-bigraph Steps (the `/core` steps) | `steps` |
@@ -66,6 +79,21 @@ compose-api, so one hosted instance serves many users. With no such header the
 server falls back to `COMPOSE_API_TOKEN` from the environment (the stdio /
 single-identity path), else anonymous public runs.
 
+Served over HTTP the server is **hosted** (`VIVA_MCP_HOSTED`, on by default for the HTTP
+transports). A hosted server shares no filesystem with its callers, so:
+
+- `run_simulation` takes the composite's text (`document`); `document_path` and `wait=True`
+  are refused, and `fetch_results` / `fetch_dataset` return content inline plus a download
+  link instead of writing files.
+- **Anonymous callers** can browse and run curated public models; uploading your own composite
+  needs a compose-api account (a bearer token).
+- Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
+  accepted gets its own), a server-wide **run budget** counted in compose-api runs, and a
+  **kill switch** for runs; catalog answers are cached for anonymous callers. Every run is
+  tagged `viva-mcp`. Details: [`deploy/DEPLOY.md`](deploy/DEPLOY.md), "Hosted policy".
+
+Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
+
 ## Configuration (environment)
 
 | Variable | Default | Meaning |
@@ -86,18 +114,19 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 ## Status & roadmap
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
-(trace/events), datasets, and registry/core — 16 tools, validated live (anonymously)
-against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+(trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
+— 20 tools, validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
-over stdio (P4). Remaining: deploy the HTTP transport at a public URL and list it so
-claude.ai Chat picks it up — see [`deploy/DEPLOY.md`](deploy/DEPLOY.md) for a
-container + reverse-proxy recipe (intended to run co-located with compose-api).
+over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
+ships its Kubernetes manifests ([`deploy/kustomize/`](deploy/kustomize)), to be served at
+`https://compose.cam.uchc.edu/mcp`, next to compose-api. Next: per-user sign-in with
+compose-api accounts ([`deploy/OAUTH.md`](deploy/OAUTH.md)).
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
-> composite) or `.omex`. A `.pbg` that references an external model file needs an
-> `.omex` bundle instead. The environment is inferred from the document's process
-> classes; this deployment currently offers `viva-biogears` and `viva-pde-particle`.
+> composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an
+> external model file needs an `.omex` bundle instead (local only). The environment is
+> inferred from the document's process classes; `list_environments` shows the choices.
 
 ## License
 

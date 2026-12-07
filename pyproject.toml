@@ -1,6 +1,6 @@
 [project]
 name = "viva-mcp"
-version = "0.1.1"
+version = "0.2.0"
 description = "An MCP server fronting compose-api: run process-bigraph composites (run/status/fetch) from any MCP client without a local Workbench."
 license = "Apache-2.0"
 readme = "README.md"
@@ -8,10 +8,14 @@ requires-python = ">=3.11"
 authors = [{ name = "Vivarium Collective" }]
 keywords = ["mcp", "process-bigraph", "compose-api", "simulation", "systems-biology"]
 dependencies = [
-    "fastmcp>=4.0",
+    # Floors are the versions the suite and the live probes ran against. The hosted
+    # policy subclasses FastMCP's rate-limit middleware, whose internals change in 5.
+    "fastmcp>=4.2.7,<5",
     # The typed client for compose-api. The base package is httpx/attrs only;
     # the server reads auth from COMPOSE_API_TOKEN, so the [auth] extra is optional.
-    "compose-api-client>=0.2",
+    # Needs BadRequest.api_message, tags= on curated runs, dataset() and whoami().
+    "compose-api-client>=0.7.125,<0.8",
+    "anyio>=4",
 ]
 
 [project.optional-dependencies]

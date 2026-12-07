@@ -1,6 +1,7 @@
 # viva-mcp — hosted HTTP deployment (RFC-0009 P3).
 #
-# A small, stateless FastMCP server that proxies MCP tool calls to compose-api.
+# A small FastMCP server that proxies MCP tool calls to compose-api. Its rate limits
+# and run budget live in the process: run one replica (DEPLOY.md).
 # Intended to run co-located with compose-api behind a TLS-terminating reverse
 # proxy, exposing a stable public URL that claude.ai Chat (and any remote MCP
 # client) connects to.

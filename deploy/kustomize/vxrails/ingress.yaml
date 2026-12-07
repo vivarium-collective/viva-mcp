@@ -1,0 +1,40 @@
+# Only the /mcp path of compose.cam.uchc.edu: compose-api's own Ingress (namespace compose-api-rke)
+# keeps "/" and everything else. ingress-nginx merges Ingresses for one host by path, and these
+# annotations apply to this path's location only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: viva-mcp
+  labels: {app: viva-mcp}
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    # Per-client-IP backstop in front of the server's own limits. claude.ai calls come from
+    # Anthropic's egress addresses, so these bound all claude.ai traffic together; keep them loose.
+    # Streamable HTTP can hold a stream open per session, so the connection cap is generous.
+    # Over a limit, ingress-nginx answers 503 (its controller-wide limit-*-status-code), not 429.
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+    nginx.ingress.kubernetes.io/limit-connections: "200"
+    # Streamable HTTP may answer with a server-sent-event stream.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "2m"
+spec:
+  ingressClassName: nginx
+  # With a tls section ingress-nginx redirects HTTP to HTTPS for this path. compose-api's Ingress
+  # also has one for this host; "if more than one Ingress contains a TLS section for the same host,
+  # the oldest rule wins" (ingress-nginx, how-it-works), so the certificate compose-api users get is
+  # unchanged. This one is the fallback if that Ingress ever goes away.
+  tls:
+    - hosts: [compose.cam.uchc.edu]
+      secretName: viva-mcp-tls
+  rules:
+    - host: compose.cam.uchc.edu
+      http:
+        paths:
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: viva-mcp
+                port: {number: 8000}

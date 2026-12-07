@@ -8,38 +8,76 @@ with an automation token, or pointed at a local compose-api:
 * ``COMPOSE_API_URL``   — base URL (default ``https://compose.cam.uchc.edu``)
 * ``COMPOSE_API_TOKEN`` — optional bearer token; omit for anonymous (public) runs
 
-RFC-0009 (vivarium-collective/viva-superpowers) is the design. This is Phase 1: the
-run / status / fetch / catalog surface over the live service.
+RFC-0009 (vivarium-collective/viva-superpowers) is the design. Served over HTTP the
+server is *hosted* (``VIVA_MCP_HOSTED``): it never touches its own filesystem on a
+caller's behalf, anonymous callers may run only curated public models, and requests
+pass a rate limit, a server-wide run budget, and a kill switch (``deploy/DEPLOY.md``).
 """
 from __future__ import annotations
 
 import datetime as _dt
 import enum
+import contextvars
+import hashlib
+import io
+import json
+import logging
 import os
 import tempfile
+import threading
+import time
+import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+import anyio
+from anyio import to_thread
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
+from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
+from fastmcp.server.middleware.rate_limiting import (
+    RateLimitError,
+    RateLimitingMiddleware,
+    TokenBucketRateLimiter,
+)
 
 try:  # attrs ships with compose-api-client; used for generic serialization
     import attrs as _attrs
 except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
-from compose_api_client.ext import ComposeSession
+from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
 
 DEFAULT_URL = "https://compose.cam.uchc.edu"
+
+#: Every submission made through this server carries this tag, so its usage can be counted on
+#: compose-api (``list_simulations`` / ``ComposeSession.simulations(tags=[...])``).
+RUN_TAG = "viva-mcp"
+
+#: Tools that start computation on compose-api: gated by the kill switch and the global run budget.
+COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
+
+#: Tools that download results into this server's memory when hosted: they queue for a slot.
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset"})
+
+#: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
+CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
+
+logger = logging.getLogger("viva_mcp")
 
 mcp = FastMCP(
     "viva-mcp",
     instructions=(
-        "Run process-bigraph composites on compose-api (a hosted cosimulation "
-        "service) and fetch their results. Typical flow: list_simulators to see "
-        "what can run, run_simulation to submit a composite document (detached -> "
-        "returns an id), simulation_status to poll, fetch_results to download. "
-        "Set COMPOSE_API_TOKEN to run as yourself; without it, runs are anonymous "
-        "and public."
+        "Run biological simulations on compose-api (a hosted process-bigraph "
+        "cosimulation service) and fetch their results. Without an account: "
+        "search_biosimulations / search_biomodels to find a published model, then "
+        "run_biosimulations_project / run_biomodel (returns simulation_ids). With a "
+        "compose-api account: run_simulation submits your own composite (its JSON "
+        "text as `document`); catalog shows which process classes it may use. Runs "
+        "are detached: poll simulation_status, then fetch_results. Anonymous runs "
+        "are public."
     ),
 )
 
@@ -82,6 +120,103 @@ def _session() -> ComposeSession:
         base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL),
         token=_token_from_request() or os.getenv("COMPOSE_API_TOKEN") or None,
     )
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _hosted() -> bool:
+    """Whether this process serves remote clients (``VIVA_MCP_HOSTED``; ``main`` turns it on for HTTP).
+
+    A hosted server shares no filesystem with its callers, so it never reads a caller-named path or writes
+    results to its own disk, and anonymous callers may only run curated public models.
+    """
+    return _env_flag("VIVA_MCP_HOSTED", False)
+
+
+def _has_identity() -> bool:
+    """A compose-api credential is in effect: the request's bearer token, or the server's own token.
+
+    viva-mcp does not verify the token; compose-api does, and rejects an invalid one with 401.
+    """
+    return bool(_token_from_request() or os.getenv("COMPOSE_API_TOKEN"))
+
+
+def _public_url() -> str:
+    """The compose-api URL to hand to callers in links (the server may reach compose-api internally)."""
+    return (os.getenv("VIVA_MCP_PUBLIC_COMPOSE_URL") or os.getenv("COMPOSE_API_URL") or DEFAULT_URL).rstrip("/")
+
+
+def _public_text(text: str) -> str:
+    """``text`` with the compose-api address this server uses replaced by the public one, so an
+    in-cluster service name never reaches a caller."""
+    internal = os.getenv("COMPOSE_API_URL", "").rstrip("/")
+    return text.replace(internal, _public_url()) if internal else text
+
+
+class _RunCharge:
+    """What one run-tool call owes the hosted run budget; the hosted policy sets one per call."""
+
+    def __init__(self, budget: "_RunBudget") -> None:
+        self.budget = budget
+        self.reported = False
+
+
+_RUN_CHARGE: contextvars.ContextVar[_RunCharge | None] = contextvars.ContextVar("viva_mcp_run_charge", default=None)
+
+
+def _report_runs(started: int) -> None:
+    """Charge the hosted run budget for the runs this call started (no-op outside the hosted policy).
+
+    Called by the run tools as soon as compose-api has answered, from the tool's own thread: the
+    thread finishes, and its runs start, even when the caller has given up on the call.
+    """
+    charge = _RUN_CHARGE.get()
+    if charge is not None and not charge.reported:
+        charge.reported = True
+        charge.budget.settle(started - 1)  # one run was reserved when the call was admitted
+
+
+def _int_env(name: str, default: int) -> int:
+    value = os.getenv(name)
+    return int(value) if value and value.strip() else default
+
+
+def _float_env(name: str, default: float) -> float:
+    value = os.getenv(name)
+    return float(value) if value and value.strip() else default
+
+
+def _inline_files(blob: bytes, only: list[str] | None = None) -> list[dict[str, Any]]:
+    """The members of a results archive, with the text of those that fit the inline budget.
+
+    Every member is listed. Text is inlined smallest first until ``VIVA_MCP_INLINE_MAX_BYTES`` is
+    spent, or, with ``only``, just for the named members. Sizes come from the archive's directory
+    before anything is read, so a member over the budget is never decompressed.
+    """
+    budget = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024)
+    files: list[dict[str, Any]] = []
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        for info in sorted(archive.infolist(), key=lambda i: i.file_size):
+            if info.is_dir():
+                continue
+            entry: dict[str, Any] = {"name": info.filename, "bytes": info.file_size}
+            files.append(entry)
+            if only is not None and info.filename not in only:
+                continue
+            if info.file_size > budget:
+                entry["truncated"] = True
+                continue
+            try:
+                entry["content"] = archive.read(info).decode("utf-8")
+                budget -= info.file_size
+            except UnicodeDecodeError:
+                entry["binary"] = True
+    return files
 
 
 def _jsonable(obj: Any) -> Any:
@@ -133,21 +268,24 @@ def whoami() -> dict:
     token is in effect.
     """
     with _session() as s:
-        out: dict[str, Any] = {"base_url": os.getenv("COMPOSE_API_URL", DEFAULT_URL)}
+        out: dict[str, Any] = {"base_url": _public_url(), "hosted": _hosted()}
         out["token_source"] = (
             "request" if _token_from_request()
             else "env" if os.getenv("COMPOSE_API_TOKEN")
             else "anonymous"
         )
-        try:
-            out["principal"] = _jsonable(s.whoami())
-        except Exception as e:  # anonymous sessions may not resolve a principal
-            out["principal"] = None
-            out["principal_error"] = str(e)
+        if out["token_source"] == "anonymous":
+            out["principal"] = None  # no credential to resolve: runs are anonymous and public
+        else:
+            try:
+                out["principal"] = _jsonable(s.whoami())
+            except Exception as e:
+                out["principal"] = None
+                out["principal_error"] = _public_text(str(e))
         try:
             out["health"] = _jsonable(s.health())
         except Exception as e:
-            out["health_error"] = str(e)
+            out["health_error"] = _public_text(str(e))
         return out
 
 
@@ -167,46 +305,81 @@ def list_processes() -> dict:
 
 @mcp.tool
 def run_simulation(
-    document_path: str,
+    document: str | None = None,
+    document_path: str | None = None,
     simulator: str | None = None,
     interval: float = 1.0,
     description: str | None = None,
     wait: bool = False,
     timeout: float = 600.0,
 ) -> dict:
-    """Submit a composite/SED-ML document to compose-api for simulation.
+    """Submit a process-bigraph composite document to compose-api for simulation.
 
-    ``document_path`` is a local path to the composite or SED-ML document. By
-    default the run is **detached**: the tool returns a simulation id and status;
-    poll with ``simulation_status`` and collect with ``fetch_results``. Set
-    ``wait=True`` to block (up to ``timeout`` seconds) and return the terminal
-    status in one call — use only for short runs.
+    Pass the composite itself as ``document`` (the ``.pbg`` JSON text). ``document_path``, a path
+    to a ``.pbg``/``.omex`` file, works only when this server runs locally (stdio), not on a hosted
+    server. On a hosted server, uploading your own composite needs a compose-api account; without
+    one, run a curated public model with ``run_biosimulations_project`` or ``run_biomodel``.
+
+    The run is **detached** by default: the tool returns a simulation id; poll with
+    ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
+    ``timeout`` seconds) and returns the terminal status in one call; a hosted server refuses it.
     """
-    doc = Path(document_path).expanduser()
-    if not doc.is_file():
-        raise FileNotFoundError(f"document not found: {doc}")
-    with _session() as s:
-        if wait:
-            experiment, state, paths = s.run_and_wait(
-                doc, simulator=simulator, interval=interval, timeout=timeout
+    if (document is None) == (document_path is None):
+        raise ToolError("pass exactly one of `document` (the composite's JSON text) or `document_path`")
+    if _hosted():
+        if document_path is not None:
+            raise ToolError(
+                "this is a hosted server: it cannot read files from your machine. Pass the composite's "
+                "JSON text as `document` instead."
             )
-            return {
-                "waited": True,
-                "simulation_id": _id_of(experiment),
-                "experiment": _jsonable(experiment),
-                "status": _jsonable(state),
-                "downloaded": [str(p) for p in (paths or [])],
-            }
-        experiment = s.submit(
-            doc, simulator=simulator, interval=interval, description=description
-        )
-        return {
-            "waited": False,
-            "detached": True,
-            "simulation_id": _id_of(experiment),
-            "experiment": _jsonable(experiment),
-            "next": "poll simulation_status(simulation_id), then fetch_results(simulation_id)",
-        }
+        if wait:
+            raise ToolError(
+                "this is a hosted server: runs are detached. Poll simulation_status(simulation_id), "
+                "then call fetch_results(simulation_id)."
+            )
+        if not _has_identity():
+            raise ToolError(
+                "uploading your own composite needs a compose-api account (connect with your compose-api "
+                "token). Without one, run a curated public model: search_biosimulations + "
+                "run_biosimulations_project, or search_biomodels + run_biomodel."
+            )
+    with tempfile.TemporaryDirectory(prefix="viva-mcp-doc-") as scratch:
+        if document is not None:
+            limit = _int_env("VIVA_MCP_MAX_DOCUMENT_BYTES", 1024 * 1024)
+            if len(document.encode("utf-8")) > limit:
+                raise ToolError(f"`document` is larger than this server accepts ({limit} bytes)")
+            try:
+                json.loads(document)
+            except ValueError as e:
+                raise ToolError(f"`document` is not valid JSON: {e}") from None
+            # A file the server owns, named so compose-api reads it as a composite.
+            doc = Path(scratch) / "composite.pbg"
+            doc.write_text(document, encoding="utf-8")
+        else:
+            assert document_path is not None  # exactly one was given (checked above)
+            doc = Path(document_path).expanduser()
+            if not doc.is_file():
+                raise FileNotFoundError(f"document not found: {doc}")
+        with _session() as s:
+            experiment = s.submit(
+                doc, simulator=simulator, interval=interval, description=description, tags=(RUN_TAG,)
+            )
+            _report_runs(1)
+            if wait:
+                state = s.wait(_id_of(experiment), timeout=timeout)
+                return {
+                    "waited": True,
+                    "simulation_id": _id_of(experiment),
+                    "experiment": _jsonable(experiment),
+                    "status": _jsonable(state),
+                }
+    return {
+        "waited": False,
+        "detached": True,
+        "simulation_id": _id_of(experiment),
+        "experiment": _jsonable(experiment),
+        "next": "poll simulation_status(simulation_id), then fetch_results(simulation_id)",
+    }
 
 
 @mcp.tool
@@ -217,13 +390,26 @@ def simulation_status(simulation_id: int) -> dict:
 
 
 @mcp.tool
-def fetch_results(simulation_id: int, dest_dir: str | None = None) -> dict:
-    """Download a finished simulation's results to a local file.
+def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[str] | None = None) -> dict:
+    """A finished simulation's results. Call only once the run is terminal (see ``simulation_status``).
 
-    Writes the results archive to ``dest_dir`` (a temp dir by default) and returns
-    the path and size rather than the raw bytes, so the host can open or publish
-    the file. Call only once the run is terminal (see ``simulation_status``).
+    On a hosted server: lists every file in the results archive and returns text inline, smallest
+    first, up to a size budget; call again with ``files`` (names from that list) to read particular
+    files, e.g. a ``reports/...csv``. ``download_url`` is the whole archive. ``dest_dir`` is not
+    accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default)
+    and returns its path and size.
     """
+    if _hosted():
+        if dest_dir is not None:
+            raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
+        with _session() as s:
+            blob = s.results(simulation_id)
+        return {
+            "simulation_id": simulation_id,
+            "bytes": len(blob),
+            "files": _inline_files(blob, files),
+            "download_url": f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}",
+        }
     out_dir = Path(dest_dir).expanduser() if dest_dir else Path(tempfile.mkdtemp(prefix="viva-mcp-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     with _session() as s:
@@ -314,10 +500,31 @@ def list_datasets(
 
 @mcp.tool
 def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
-    """Download one dataset (a file a run advertised) to a local file; returns the path and size.
+    """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
-    ``dataset_id`` comes from ``list_datasets``. Writes into ``dest_dir`` (a temp dir by default).
+    On a hosted server: returns its text inline when it fits the size budget (else its size), plus
+    ``download_url``; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
+    (a temp dir by default) and returns the path and size.
     """
+    if _hosted():
+        if dest_dir is not None:
+            raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
+        download_url = f"{_public_url()}/datasets/{dataset_id}/content"
+        with _session() as s:
+            size = getattr(s.dataset(dataset_id), "size_bytes", None)
+            if isinstance(size, int) and size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
+                # Too large to hold in this server's memory: the caller downloads it directly.
+                return {"dataset_id": dataset_id, "bytes": size, "truncated": True, "download_url": download_url}
+            blob = s.dataset_content(dataset_id)
+        out: dict[str, Any] = {"dataset_id": dataset_id, "bytes": len(blob), "download_url": download_url}
+        if len(blob) <= _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024):
+            try:
+                out["content"] = blob.decode("utf-8")
+            except UnicodeDecodeError:
+                out["binary"] = True
+        else:
+            out["truncated"] = True
+        return out
     out_dir = Path(dest_dir).expanduser() if dest_dir else Path(tempfile.mkdtemp(prefix="viva-mcp-ds-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     with _session() as s:
@@ -352,6 +559,350 @@ def list_steps() -> dict:
     """List the process-bigraph Steps registered on the service (the /core steps catalog; see also list_processes)."""
     with _session() as s:
         return {"steps": _jsonable(s.steps())}
+
+
+# ---- curated public models (BioSimulations / BioModels): runnable without an account ----
+
+
+def _member_ids(result: Any) -> list[int]:
+    """The simulation id of every solver run a curated-run result started (one per comparison member)."""
+    return [m.simulation_id for c in getattr(result, "comparisons", None) or [] for m in c.members]
+
+
+@mcp.tool
+def search_biosimulations(query: str = "", limit: int = 20) -> dict:
+    """Search the public BioSimulations project library (published, reproducible SED-ML/OMEX models).
+
+    Returns project ids to pass to ``run_biosimulations_project``. Works without an account.
+    """
+    with _session() as s:
+        return {"projects": _jsonable(s.biosimulations_search(query, limit=limit))}
+
+
+@mcp.tool
+def run_biosimulations_project(project_id: str, solvers: list[str] | None = None) -> dict:
+    """Re-run a public BioSimulations project on compose-api and compare it with the published results.
+
+    ``project_id`` comes from ``search_biosimulations``. ``solvers`` optionally picks SED-ML solvers
+    (e.g. ``["copasi", "tellurium"]``); by default the service chooses. Each solver run gets its own
+    simulation id (``simulation_ids``): poll them with ``simulation_status``, then ``fetch_results``.
+    Works without an account; anonymous runs are public.
+    """
+    with _session() as s:
+        result = s.run_biosimulations_project(project_id, solvers=solvers or (), tags=(RUN_TAG,))
+    ids = _member_ids(result)
+    _report_runs(len(ids))
+    return {"project_id": project_id, "simulation_ids": ids, "result": _jsonable(result)}
+
+
+@mcp.tool
+def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
+    """Search the BioModels repository (curated SBML models by default).
+
+    Returns model ids (e.g. ``BIOMD0000000012``) to pass to ``run_biomodel``. Works without an account.
+    """
+    with _session() as s:
+        return {"models": _jsonable(s.biomodels_search(query, limit=limit, curated=curated))}
+
+
+@mcp.tool
+def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
+    """Run a BioModels model on compose-api with one or more SED-ML solvers and compare their results.
+
+    ``model_id`` comes from ``search_biomodels``. ``solvers`` optionally picks solvers (e.g.
+    ``["copasi", "tellurium"]``). Each solver run gets its own simulation id (``simulation_ids``): poll
+    them with ``simulation_status``, then ``fetch_results``. Works without an account; anonymous runs
+    are public.
+    """
+    with _session() as s:
+        result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,))
+    ids = _member_ids(result)
+    _report_runs(len(ids))
+    return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
+
+
+# ---- compose-api rejections: say why, so the caller can fix its request ----
+
+#: Rejection lines shown at most, and characters per line: as compose-api's own CLI shows them.
+_MAX_REJECTION_LINES = 5
+_MAX_REJECTION_CHARS = 500
+
+
+def _printable(text: str) -> str:
+    """``text`` with control characters escaped, cut to ``_MAX_REJECTION_CHARS``."""
+    shown = text if text.isprintable() else text.encode("unicode_escape").decode("ascii")
+    return shown if len(shown) <= _MAX_REJECTION_CHARS else shown[: _MAX_REJECTION_CHARS - 1] + "…"
+
+
+def _rejection_lines(e: BadRequest) -> list[str]:
+    """What compose-api said was wrong with a request it rejected (400/422), by the rule of its CLI:
+    its own string ``detail``, or an invalid document's ``message`` and first ``violations``. No
+    other response text is shown."""
+    if e.api_message is not None:
+        return [_printable(e.api_message)]
+    if not isinstance(e.detail, dict):
+        return []
+    lines = [e.detail["message"]] if isinstance(e.detail.get("message"), str) else []
+    for violation in e.violations[:_MAX_REJECTION_LINES]:
+        lines.append(violation if isinstance(violation, str) else json.dumps(violation, default=str))
+    return [_printable(line) for line in lines]
+
+
+class _CallerFacingErrors(Middleware):
+    """Makes a tool error useful to its caller, and safe to show.
+
+    FastMCP reports a tool's exception as ``ToolError(f"Error calling tool ...: {e}") from e``, and
+    the client keeps response text out of ``str(e)``, so without this a caller sees only "rejected
+    the request as invalid (HTTP 400)" and cannot tell what to change: compose-api's reasons are
+    added. The compose-api address this server uses (in-cluster, when hosted) is replaced by the
+    public one.
+    """
+
+    async def on_call_tool(self, context, call_next):
+        try:
+            return await call_next(context)
+        except ToolError as e:
+            cause = e.__cause__
+            lines = _rejection_lines(cause) if isinstance(cause, BadRequest) else []
+            message = _public_text("\n".join([str(e), *(f"- {line}" for line in lines)]))
+            if message == str(e):
+                raise
+            raise ToolError(message) from cause
+
+
+mcp.add_middleware(_CallerFacingErrors())
+
+
+# ---- hosted-mode request policy: rate limits, run budget, kill switch, catalog cache ----
+
+
+def _client_key(context: Any = None) -> str:
+    """The bucket key of the request's bearer token (a hash, never the token), else ``anonymous``."""
+    token = _token_from_request()
+    if token:
+        return "token:" + hashlib.sha256(token.encode()).hexdigest()[:16]
+    return "anonymous"
+
+
+def _token_accepted() -> bool:
+    """Whether compose-api accepts the request's bearer token (``GET /auth/me``, which needs one)."""
+    try:
+        with _session() as s:
+            s.whoami()
+        return True
+    except Exception:
+        return False
+
+
+class _Recent:
+    """Keys seen within ``ttl`` seconds, at most ``cap`` of them (oldest dropped first)."""
+
+    def __init__(self, ttl: float, cap: int = 10_000) -> None:
+        self.ttl, self.cap = ttl, cap
+        self._seen: OrderedDict[str, float] = OrderedDict()
+
+    def __contains__(self, key: str) -> bool:
+        seen = self._seen.get(key)
+        if seen is not None and time.monotonic() - seen > self.ttl:
+            del self._seen[key]
+            return False
+        return seen is not None
+
+    def add(self, key: str) -> None:
+        self._seen[key] = time.monotonic()
+        self._seen.move_to_end(key)
+        while len(self._seen) > self.cap:
+            self._seen.popitem(last=False)
+
+
+class _CallerRateLimit(RateLimitingMiddleware):
+    """Request limits per caller.
+
+    Anonymous callers share one bucket (``VIVA_MCP_ANON_RPS``, bursts up to ``VIVA_MCP_ANON_BURST``):
+    claude.ai users all arrive from Anthropic's addresses, and clients mint MCP session ids freely,
+    so nothing tells them apart. A bearer token gets a bucket of its own (``VIVA_MCP_RATE_RPS`` /
+    ``VIVA_MCP_RATE_BURST``) only once compose-api has accepted it; until then its requests count as
+    anonymous, so made-up tokens buy no extra allowance. compose-api is asked once per token at a
+    time; an acceptance is remembered for an hour (a token revoked meanwhile keeps its bucket, and
+    compose-api still refuses its calls), a refusal for a minute.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            max_requests_per_second=_float_env("VIVA_MCP_RATE_RPS", 5.0),
+            burst_capacity=_int_env("VIVA_MCP_RATE_BURST", 30),
+            get_client_id=_client_key,
+        )
+        self.anonymous = TokenBucketRateLimiter(
+            _int_env("VIVA_MCP_ANON_BURST", 100), _float_env("VIVA_MCP_ANON_RPS", 20.0)
+        )
+        self.accepted = _Recent(ttl=3600.0)
+        self.refused = _Recent(ttl=60.0)
+        self._checking: set[str] = set()
+
+    async def on_request(self, context, call_next):
+        key = _client_key()
+        if key != "anonymous" and key in self.accepted:
+            limiter = await self._client_limiters.acquire(key)
+            try:
+                allowed = await limiter.consume()
+            finally:
+                await self._client_limiters.release(key)
+            if not allowed:
+                logger.info("rate_limited caller=token method=%r", context.method)
+                raise RateLimitError("Rate limit exceeded for this token; try again shortly")
+            return await call_next(context)
+        if not await self.anonymous.consume():
+            logger.info("rate_limited caller=anonymous method=%r", context.method)
+            raise RateLimitError("Rate limit exceeded for anonymous callers; try again shortly")
+        if key != "anonymous" and key not in self.refused and key not in self._checking:
+            self._checking.add(key)
+            try:
+                if await to_thread.run_sync(_token_accepted):
+                    self.accepted.add(key)
+                else:
+                    self.refused.add(key)
+            finally:
+                self._checking.discard(key)
+        return await call_next(context)
+
+
+class _RunBudget(TokenBucketRateLimiter):
+    """The server-wide budget of compose-api runs.
+
+    A run call takes one token when admitted; the tool then ``settle``s for the runs it started,
+    from its own worker thread. So the bucket is guarded by a thread lock, not FastMCP's async one.
+    """
+
+    def __init__(self, capacity: int, refill_rate: float) -> None:
+        super().__init__(capacity, refill_rate)
+        self._thread_lock = threading.Lock()
+
+    async def consume(self, tokens: int = 1) -> bool:
+        return self.take(tokens)
+
+    def take(self, tokens: int = 1) -> bool:
+        with self._thread_lock:
+            now = time.monotonic()
+            self.tokens = min(self.capacity, self.tokens + (now - self.last_refill) * self.refill_rate)
+            self.last_refill = now
+            if self.tokens >= tokens:
+                self.tokens -= tokens
+                return True
+            return False
+
+    def settle(self, extra: int) -> None:
+        """Charge ``extra`` runs beyond the token taken, or refund (negative). The balance may go
+        below zero; later calls then wait while it refills."""
+        with self._thread_lock:
+            self.tokens = min(self.capacity, self.tokens - extra)
+
+
+def _outcome_uncertain(error: BaseException) -> bool:
+    """Whether a failed submission may still have started runs (the client could not tell)."""
+    return isinstance(error, UncertainOutcomeError) or isinstance(error.__cause__, UncertainOutcomeError)
+
+
+#: Seconds a hosted download waits for a free slot before it is refused.
+_FETCH_WAIT = 10.0
+
+
+class _HostedPolicy(Middleware):
+    """Logs each tool call, gates the tools that start computation, and queues hosted downloads.
+
+    Run tools stop when ``VIVA_MCP_COMPUTE`` is off, and draw on one server-wide budget of runs
+    (``VIVA_MCP_RUNS_PER_HOUR``, bursts up to ``VIVA_MCP_RUN_BURST``) whoever calls them. A call
+    takes one run when admitted and the tool charges every further run it started (a curated model
+    runs once per solver and task), even if the caller gave up meanwhile. A call that failed before
+    starting anything is refunded, unless compose-api may have started it anyway; an upload the
+    tool will refuse (anonymous) takes nothing.
+
+    Downloads hold a slot (``VIVA_MCP_FETCH_CONCURRENCY``) for the whole call, so at most that many
+    results are in memory at once. They wait for it here, not in a worker thread, so a queue of
+    downloads never starves other tools; after ``_FETCH_WAIT`` seconds the call is refused.
+    """
+
+    def __init__(self, runs_per_hour: float, burst: int, fetches: int) -> None:
+        self.budget = _RunBudget(burst, runs_per_hour / 3600.0)
+        self.fetch_slots = anyio.Semaphore(fetches)
+
+    async def on_call_tool(self, context, call_next):
+        name = context.message.name
+        logger.info("tool_call tool=%r caller=%s", name, "token" if _token_from_request() else "anonymous")
+        if name in FETCH_TOOLS:
+            return await self._fetch(context, call_next)
+        if name not in COMPUTE_TOOLS:
+            return await call_next(context)
+        if not _env_flag("VIVA_MCP_COMPUTE", True):
+            raise ToolError("simulation runs are switched off on this server for now; browsing still works")
+        if name == "run_simulation" and not _has_identity():
+            return await call_next(context)
+        if not self.budget.take():
+            logger.info("run_budget_exhausted tool=%r", name)
+            raise RateLimitError("this server's simulation budget is used up for now; try again later")
+        charge = _RunCharge(self.budget)
+        reset = _RUN_CHARGE.set(charge)
+        try:
+            return await call_next(context)
+        except Exception as e:  # not cancellation: the tool's thread still finishes and reports
+            if not charge.reported and not _outcome_uncertain(e):
+                charge.reported = True
+                self.budget.settle(-1)
+            raise
+        finally:
+            _RUN_CHARGE.reset(reset)
+
+    async def _fetch(self, context, call_next):
+        with anyio.move_on_after(_FETCH_WAIT) as waited:
+            await self.fetch_slots.acquire()
+        if waited.cancelled_caught:
+            raise ToolError("this server is busy fetching other results; try again in a minute")
+        try:
+            return await call_next(context)
+        finally:
+            self.fetch_slots.release()
+
+
+class _AnonymousCatalogCache(ResponseCachingMiddleware):
+    """Caches the catalog tools for callers without an accepted token.
+
+    compose-api filters the registry by the caller's roles, and FastMCP's cache partitions by its own
+    access token, which a passed-through bearer token is not. So a request whose token compose-api
+    has accepted always reaches compose-api; a made-up token is served the anonymous (public) answer.
+    """
+
+    def __init__(self, rate_limit: _CallerRateLimit, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.rate_limit = rate_limit
+
+    async def on_call_tool(self, context, call_next):
+        key = _client_key()
+        if key != "anonymous" and key in self.rate_limit.accepted:
+            return await call_next(context)
+        return await super().on_call_tool(context, call_next)
+
+
+def _install_hosted_middleware(server: FastMCP) -> None:
+    """Add the hosted request policy to ``server`` (once). Outermost first: rate limit, policy, cache."""
+    if any(isinstance(m, _HostedPolicy) for m in server.middleware):
+        return
+    rate_limit = _CallerRateLimit()
+    server.add_middleware(rate_limit)
+    server.add_middleware(
+        _HostedPolicy(
+            runs_per_hour=_float_env("VIVA_MCP_RUNS_PER_HOUR", 60.0),
+            burst=_int_env("VIVA_MCP_RUN_BURST", 10),
+            fetches=_int_env("VIVA_MCP_FETCH_CONCURRENCY", 2),
+        )
+    )
+    server.add_middleware(
+        _AnonymousCatalogCache(
+            rate_limit,
+            call_tool_settings=CallToolSettings(
+                included_tools=list(CATALOG_TOOLS), ttl=_int_env("VIVA_MCP_CACHE_TTL", 300)
+            ),
+        )
+    )
 
 
 def main() -> None:
@@ -396,6 +947,18 @@ def main() -> None:
         help="URL path for http transports (env VIVA_MCP_PATH; default /mcp).",
     )
     args = parser.parse_args()
+
+    if args.transport != "stdio":
+        # Served over HTTP, callers are remote: hosted mode unless explicitly turned off.
+        os.environ.setdefault("VIVA_MCP_HOSTED", "1")
+    if _hosted():
+        logging.basicConfig(level=logging.INFO)
+        _install_hosted_middleware(mcp)
+        if os.getenv("COMPOSE_API_TOKEN"):
+            logger.warning(
+                "COMPOSE_API_TOKEN is set on a hosted server: every caller without a token of its own acts "
+                "as that account (uploads, cancels). Use it only on a private deployment (DEPLOY.md, tier 2)."
+            )
 
     if args.transport == "stdio":
         mcp.run()
