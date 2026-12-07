@@ -35,9 +35,10 @@ release:
 2. Bump `newTag` in `kustomize/vxrails/kustomization.yaml` to `X.Y.Z` and merge: Flux rolls it out.
 
 **First deploy only**, in this order: (1) merge and tag `v0.2.0`, so the release workflow pushes
-the image; (2) make the GHCR package `vivarium-collective/viva-mcp` **public** (package settings →
-Change visibility), because the Deployment has no `imagePullSecrets` and new GHCR packages start
-private; (3) only then merge the `virtualcell/vcell-fluxcd` change that points Flux at this repo.
+the image; (2) check that the GHCR package `vivarium-collective/viva-mcp` is **public**, because
+the Deployment has no `imagePullSecrets`: 0.2.0's first push came out public, but if the package
+page ever shows Private, change it in package settings → Change visibility; (3) only then merge
+the `virtualcell/vcell-fluxcd` change that points Flux at this repo.
 Until (3), merges here deploy nothing, so the 0.2.0 `newTag` can land with the version bump.
 
 Check it from outside with any MCP client against `https://compose.cam.uchc.edu/mcp`: the
