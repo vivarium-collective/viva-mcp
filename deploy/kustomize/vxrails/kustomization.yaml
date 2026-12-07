@@ -1,0 +1,20 @@
+# viva-mcp on the vxrails cluster, next to compose-api: https://compose.cam.uchc.edu/mcp
+#
+# Applied by Flux from this repo's main branch (virtualcell/vcell-fluxcd,
+# clusters/vxrails/viva-mcp-{source,kustomization}.yaml). A release is a merge to main that
+# bumps newTag below to a published image (the release workflow pushes
+# ghcr.io/vivarium-collective/viva-mcp:<version> on the vX.Y.Z tag).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: viva-mcp
+
+images:
+  - name: ghcr.io/vivarium-collective/viva-mcp
+    newTag: 0.2.0
+
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml

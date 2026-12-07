@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: viva-mcp
+  labels: {app: viva-mcp}
+spec:
+  # One replica: the rate limiter and run budget are in-process (deploy/DEPLOY.md, "Hosted policy").
+  replicas: 1
+  selector:
+    matchLabels: {app: viva-mcp}
+  template:
+    metadata:
+      labels: {app: viva-mcp}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: viva-mcp
+          image: ghcr.io/vivarium-collective/viva-mcp
+          ports:
+            - {name: http, containerPort: 8000}
+          env:
+            # compose-api's in-cluster Service (compose-api kustomize/base/api.yaml): no public round trip.
+            - {name: COMPOSE_API_URL, value: "http://api.compose-api-rke.svc.cluster.local:8000"}
+            # What callers are given in download links.
+            - {name: VIVA_MCP_PUBLIC_COMPOSE_URL, value: "https://compose.cam.uchc.edu"}
+            # Hosted policy (deploy/DEPLOY.md). VIVA_MCP_COMPUTE=off stops all runs.
+            - {name: VIVA_MCP_COMPUTE, value: "on"}
+            - {name: VIVA_MCP_ANON_RPS, value: "20"}
+            - {name: VIVA_MCP_ANON_BURST, value: "100"}
+            - {name: VIVA_MCP_RATE_RPS, value: "5"}
+            - {name: VIVA_MCP_RATE_BURST, value: "30"}
+            - {name: VIVA_MCP_RUNS_PER_HOUR, value: "60"}
+            - {name: VIVA_MCP_RUN_BURST, value: "10"}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # run_simulation stages a submitted document in a temp file.
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

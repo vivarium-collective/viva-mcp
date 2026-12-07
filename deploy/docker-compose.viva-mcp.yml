@@ -13,12 +13,15 @@ services:
       context: ..
       dockerfile: Dockerfile
     # Or use a published image instead of building:
-    # image: ghcr.io/vivarium-collective/viva-mcp:0.1.1
+    # image: ghcr.io/vivarium-collective/viva-mcp:0.2.0
     restart: unless-stopped
     environment:
       # Point at the INTERNAL compose-api service when co-located (lower latency,
       # no public round-trip), e.g. http://compose-api:8080 — else the public URL.
       COMPOSE_API_URL: https://compose.cam.uchc.edu
+      # With an internal COMPOSE_API_URL, set the public one too: it goes into download links,
+      # whoami and error messages instead of the internal address.
+      # VIVA_MCP_PUBLIC_COMPOSE_URL: https://compose.cam.uchc.edu
       VIVA_MCP_TRANSPORT: http
       VIVA_MCP_HOST: 0.0.0.0
       VIVA_MCP_PORT: "8000"
