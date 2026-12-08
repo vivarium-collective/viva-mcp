@@ -6,8 +6,8 @@ name: release
 # https://pypi.org/manage/project/viva-mcp/settings/publishing/ with:
 #   owner = vivarium-collective, repo = viva-mcp, workflow = release.yml.
 # The image goes to ghcr.io/vivarium-collective/viva-mcp:X.Y.Z with the
-# workflow's own GITHUB_TOKEN; deploy it by bumping newTag in
-# deploy/kustomize/vxrails/kustomization.yaml (deploy/DEPLOY.md).
+# workflow's own GITHUB_TOKEN. Deploying it is a virtualcell/vcell-fluxcd PR that
+# moves the commit and image-digest pins (deploy/DEPLOY.md, "Production").
 on:
   push:
     tags: ["v*"]
