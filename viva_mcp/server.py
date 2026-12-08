@@ -67,19 +67,37 @@ CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "
 
 logger = logging.getLogger("viva_mcp")
 
-mcp = FastMCP(
-    "viva-mcp",
-    instructions=(
-        "Run biological simulations on compose-api (a hosted process-bigraph "
-        "cosimulation service) and fetch their results. Without an account: "
-        "search_biosimulations / search_biomodels to find a published model, then "
-        "run_biosimulations_project / run_biomodel (returns simulation_ids). With a "
-        "compose-api account: run_simulation submits your own composite (its JSON "
-        "text as `document`); catalog shows which process classes it may use. Runs "
-        "are detached: poll simulation_status, then fetch_results. Anonymous runs "
-        "are public."
-    ),
-)
+#: The connector's playbook. Served as the MCP server ``instructions`` AND returned by the
+#: ``orient`` tool, so a Claude session gets the same orientation whether it reads the server's
+#: instructions up front or calls ``orient`` mid-session. Kept parallel to viva-local's INSTRUCTIONS
+#: (vivarium-workbench ``vwb mcp``) for cross-connector consistency — honest to the tools viva-mcp
+#: actually has (compose-api is a cosimulation service; it does not do studies/investigations/
+#: discovery, so this says nothing about those).
+INSTRUCTIONS = """\
+viva-mcp fronts compose-api — a hosted process-bigraph cosimulation service — and returns every \
+result as STRUCTURED DATA (simulation ids, status, result files, numeric series), not rendered \
+HTML; compose your own charts from it. It is the hosted counterpart to the local viva-local \
+connector (vivarium-workbench's `vwb mcp`), which drives a local workspace offline with no account; \
+tool names match where the semantics do (whoami, catalog, list_simulators, run_simulation, \
+simulation_status, fetch_results, list_simulations).
+
+Two ways to run, smallest first:
+
+1. A curated public model (no account needed): search_biosimulations / search_biomodels to find \
+one -> run_biosimulations_project(project_id) / run_biomodel(model_id), each returning one \
+simulation id per solver. Anonymous runs are public.
+
+2. Your own composite (needs a compose-api account — connect with your COMPOSE_API_TOKEN): \
+run_simulation(document=<the composite's `.pbg` JSON text>). catalog / list_environments / \
+list_steps / list_processes / list_simulators show which process and step classes a document may \
+use.
+
+Runs are detached: a run_* call returns a simulation id; poll simulation_status(id) until terminal, \
+then fetch_results(id). Inspect a run with simulation_detail / simulation_events / simulation_trace, \
+and its advertised data files with list_datasets / fetch_dataset. whoami confirms the connector can \
+reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
+
+mcp = FastMCP("viva-mcp", instructions=INSTRUCTIONS)
 
 
 def _token_from_request() -> str | None:
@@ -258,6 +276,34 @@ def _id_of(obj: Any) -> int | None:
         if isinstance(v, int):
             return v
     return None
+
+
+def _first_line(doc: str | None) -> str:
+    """A tool's one-line purpose: the first non-blank line of its docstring (which is also the
+    first line of the description MCP clients see)."""
+    for line in (doc or "").strip().splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return ""
+
+
+@mcp.tool
+def orient() -> dict:
+    """The playbook for driving this connector, plus every tool's one-line purpose; call first if unsure.
+
+    Covers the two ways to run (a curated public model; your own composite) and the detached
+    run/poll/fetch loop. The ``playbook`` is the same text as the server's MCP ``instructions``, and
+    viva-local (the offline counterpart) exposes the same ``orient``, so either connector orients a
+    session the same way."""
+    return {
+        "connector": "viva-mcp",
+        "backend": "compose-api",
+        "playbook": INSTRUCTIONS,
+        # Built from the real registered tool functions' docstrings (not a hand-kept copy), so the
+        # map cannot drift from the descriptions MCP clients actually see.
+        "tools": {fn.__name__: _first_line(fn.__doc__) for fn in _TOOLS},
+    }
 
 
 @mcp.tool
@@ -619,6 +665,35 @@ def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
+
+
+#: Every tool this server registers, in call order. ``orient`` reads it (at call time) to build its
+#: ``tools`` map from each function's own docstring. ``@mcp.tool`` leaves the wrapped function a
+#: plain callable with its ``__name__`` / ``__doc__`` intact, so this stays in step with what is
+#: actually registered; a new tool must be added here (and to the README tables + the test).
+_TOOLS = (
+    orient,
+    whoami,
+    list_simulators,
+    list_processes,
+    run_simulation,
+    simulation_status,
+    fetch_results,
+    list_simulations,
+    cancel_simulation,
+    simulation_detail,
+    simulation_events,
+    simulation_trace,
+    list_datasets,
+    fetch_dataset,
+    catalog,
+    list_environments,
+    list_steps,
+    search_biosimulations,
+    run_biosimulations_project,
+    search_biomodels,
+    run_biomodel,
+)
 
 
 # ---- compose-api rejections: say why, so the caller can fix its request ----

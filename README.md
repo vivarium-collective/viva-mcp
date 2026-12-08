@@ -10,6 +10,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 
 | Tool | What it does | compose-api |
 |---|---|---|
+| `orient` | The connector's playbook (same text as the server's MCP instructions) + every tool's one-line purpose; call first if unsure | — |
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
@@ -19,7 +20,9 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `list_simulations` | Recent runs (filter by status / only yours) | `simulations` |
 | `cancel_simulation` | Cancel a running simulation | `cancel_simulation` |
 
-Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)`.
+Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)`. Call `orient` for this flow and the full tool map.
+
+viva-mcp is the **hosted** counterpart to the local **viva-local** connector (vivarium-workbench's `vwb mcp`, which drives a local workspace offline with no account). Both expose `orient` and share tool names where the semantics match (`whoami`, `catalog`, `list_simulators`, `run_simulation`, `simulation_status`, `fetch_results`, `list_simulations`), so a Claude session is oriented the same way on either.
 
 ### Curated public models (no account needed)
 
@@ -115,7 +118,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 20 tools, validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 21 tools (including `orient`), validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and

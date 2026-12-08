@@ -120,6 +120,8 @@ async def test_all_expected_tools_registered():
     async with Client(server.mcp) as c:
         names = {t.name for t in await c.list_tools()}
     assert {
+        # orientation
+        "orient",
         # P1
         "whoami",
         "list_simulators",
@@ -144,6 +146,33 @@ async def test_all_expected_tools_registered():
         "search_biomodels",
         "run_biomodel",
     } <= names
+
+
+@pytest.mark.asyncio
+async def test_orient_tool_returns_playbook_and_honest_tool_map():
+    res = await _call("orient")
+    data = res.data
+    assert data["connector"] == "viva-mcp"
+    assert data["backend"] == "compose-api"
+    # The playbook is exactly the server's instructions (same text on both surfaces).
+    assert data["playbook"] == server.INSTRUCTIONS
+    assert server.mcp.instructions == server.INSTRUCTIONS
+    # The tools map is built from the real registered tools: it lists itself and the core tools,
+    # each with a non-empty one-line purpose, and nothing viva-mcp does not actually have.
+    tools = data["tools"]
+    for name in ("orient", "whoami", "run_simulation", "fetch_results", "simulation_status",
+                 "run_biomodel", "search_biosimulations"):
+        assert name in tools, name
+        assert tools[name] and "\n" not in tools[name]
+    # Honest about compose-api's scope — no study/investigation/discovery tools.
+    assert not any(k in tools for k in ("list_studies", "run_study", "discovery_next"))
+
+
+def test_instructions_mention_core_flow_and_token():
+    text = server.INSTRUCTIONS
+    for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results",
+                   "COMPOSE_API_TOKEN", "viva-local"):
+        assert phrase in text, phrase
 
 
 @pytest.mark.asyncio
