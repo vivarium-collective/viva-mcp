@@ -8,6 +8,7 @@ under test are about this server, not the remote service.
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,11 +27,21 @@ DOC = '{"state": {"a": {"_type": "process", "address": "local:Example"}}}'
 
 #: A run whose results hold a SED-ML report shaped like a real one (BIOMD0000000012 on COPASI):
 #: a Time column, three changing columns, and two parameters that never change. Row 301's PX is
-#: the table's peak and falls on an odd row, so any thinning by 2 or more drops it from the rows.
+#: the table's peak; the reduction test checks that the thinning it gets drops that row.
 TABLE_RUN = 7
 REPORT = "Time,PX,PY,PZ,beta,n\n" + "".join(
     f"{t / 100},{1000.123456789 if t == 301 else t * 0.5},{t * 0.25},{(t % 7) * 1.5},0.2,2.0\n" for t in range(1001)
 )
+#: Results archives by simulation id; any other id gets the generic archive. ``a.csv`` sorts before
+#: ``reports/`` and ``results.csv`` by name, so picking the report by default is the rule, not luck.
+ARCHIVES: dict[int, dict[str, str | bytes]] = {
+    TABLE_RUN: {
+        "a.csv": "Time,Q\n0,1\n1,2\n",
+        "results.csv": "PX,PY\n1,2\n",  # no time column, like compose-api's
+        "reports/model/report_for_task1.csv": REPORT,
+        "task1.pbg": "{}",
+    },
+}
 
 
 class _Compose:
@@ -93,10 +104,9 @@ class _Compose:
         _Compose.calls.append(("results", simulation_id))
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
-            if simulation_id == TABLE_RUN:
-                z.writestr("results.csv", "PX,PY\n1,2\n")  # no time column, like compose-api's
-                z.writestr("reports/model/report_for_task1.csv", REPORT)
-                z.writestr("task1.pbg", "{}")
+            if simulation_id in ARCHIVES:
+                for name, data in ARCHIVES[simulation_id].items():
+                    z.writestr(name, data)
             else:
                 z.writestr("simulation.pbg", '{"ok": true}')
                 z.writestr("big.json", "x" * 5000)
@@ -567,12 +577,13 @@ async def test_read_results_table_returns_a_large_report_reduced_to_fit(monkeypa
     assert "read_results_table" in listed["hint"]  # and fetch_results points the caller to it
 
     assert res["file"] == "reports/model/report_for_task1.csv"  # the report, not results.csv
-    assert [t["name"] for t in res["tables"]] == ["reports/model/report_for_task1.csv", "results.csv"]
+    assert [t["name"] for t in res["tables"]] == ["reports/model/report_for_task1.csv", "results.csv", "a.csv"]
     assert res["constants"] == {"beta": "0.2", "n": "2.0"}
     lines = res["content"].splitlines()
     assert lines[0] == "Time,PX,PY,PZ"
-    assert len(res["content"].encode()) <= 8000
+    assert len(json.dumps(res).encode()) <= 8000  # the whole answer, not only the table, fits
     assert res["rows_total"] == 1001 and res["every_nth"] > 1
+    assert 301 % res["every_nth"] != 0  # row 301 is not one of the rows it kept
     assert res["rows_returned"] == len(lines) - 1 < 1001
     assert lines[1].startswith("0.0,") and lines[-1].startswith("10.0,")
     assert "1000.123456789" not in res["content"]  # the peak row was thinned out of the rows...
@@ -591,7 +602,8 @@ async def test_read_results_table_named_columns_and_files(monkeypatch):
     assert res["content"].splitlines()[0] == "Time,PZ,PX"
     assert (res["rows_returned"], res["every_nth"]) == (1001, 1)
     assert "1000.123456789" in res["content"]
-    assert other["content"] == "PX,PY\n1,2\n" and other["stats"]["PX"]["max"] == 1.0
+    assert other["content"] == "row,PX,PY\n0,1,2\n" and other["stats"]["PX"]["max"] == 1.0
+    assert "columns" not in res and other["columns"] == ["PX", "PY"]
     assert (few["rows_returned"], few["every_nth"]) == (11, 100)
 
 
@@ -606,5 +618,111 @@ async def test_read_results_table_refusals_name_what_exists(monkeypatch):
             await c.call_tool("read_results_table", {"simulation_id": 5})
     monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "20")
     async with asgi_client(server.mcp) as c:
-        with pytest.raises(Exception, match="don't fit in one answer"):
+        with pytest.raises(Exception, match="too many to show in one answer"):
             await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN})
+
+
+def _table(monkeypatch, csv_text, sid=8, name="reports/m/r.csv"):
+    monkeypatch.setitem(ARCHIVES, sid, {name: csv_text})
+    return sid
+
+
+async def _read(sid, **kw):
+    async with asgi_client(server.mcp) as c:
+        return (await c.call_tool("read_results_table", {"simulation_id": sid, **kw})).data
+
+
+async def test_read_results_table_survives_nan_inf_blank_and_a_non_numeric_time(monkeypatch):
+    """Falsifies: one NaN, infinity or blank cell fails the whole call (JSON can't carry NaN), or a
+    time column that isn't numbers crashes the stats (review findings 2 and 3)."""
+    sid = _table(monkeypatch, "Time,A,B\nt0,5,nan\nt1,-inf,2\nt2,,3\nt3,1,inf\n")
+    res = await _read(sid)
+    assert res["stats"]["A"] == {"min": 1.0, "max": 5.0, "first": 5.0, "last": 1.0,
+                                 "min_row": 3, "max_row": 0, "left_out": 2}
+    assert res["stats"]["B"]["min"] == 2.0 and res["stats"]["B"]["left_out"] == 2
+    assert "min_at" not in res["stats"]["A"]  # "t3" is not a time it can report
+
+
+async def test_read_results_table_keeps_repeated_column_names_apart(monkeypatch):
+    """Falsifies: a repeated header name hides a column, silently losing its data (finding 4)."""
+    res = await _read(_table(monkeypatch, "Time,A,A\n0,1,7\n1,1,8\n2,1,9\n"))
+    assert res["columns"] == ["Time", "A", "A#2"]
+    assert res["constants"] == {"A": "1"} and res["content"].splitlines()[0] == "Time,A#2"
+    assert res["stats"]["A#2"]["max"] == 9.0
+
+
+async def test_read_results_table_counts_malformed_rows(monkeypatch):
+    """Falsifies: rows with the wrong number of fields vanish unreported, or a table of nothing but
+    such rows crashes instead of saying so (finding 5)."""
+    res = await _read(_table(monkeypatch, "Time,A\n0,1\n1,999,extra\n2,3\n"))
+    assert (res["rows_total"], res["rows_skipped"], res["stats"]["A"]["max"]) == (2, 1, 3.0)
+    with pytest.raises(Exception, match="has no rows of data"):
+        await _read(_table(monkeypatch, "Time,A\n0,1,2\n", sid=9))
+
+
+async def test_read_results_table_places_rows_without_a_time_column(monkeypatch):
+    """Falsifies: a thinned table with no time column can't be put on an axis, or a byte-order mark
+    hides the time column (finding 6)."""
+    rows = "".join(f"{(k - 600) ** 2}\n" for k in range(1001))
+    res = await _read(_table(monkeypatch, "A\n" + rows), max_rows=11)
+    lines = res["content"].splitlines()
+    assert lines[0] == "row,A" and lines[1] == "0,360000" and lines[-1] == "1000,160000"
+    assert res["stats"]["A"]["min_row"] == 600 and "min_at" not in res["stats"]["A"]
+    bom = await _read(_table(monkeypatch, "\ufeffTime,A\n0,4\n1,2\n2,4\n", sid=9))
+    assert bom["columns"][0] == "Time" and bom["stats"]["A"]["min_at"] == 1.0
+
+
+async def test_read_results_table_refuses_what_it_cannot_read(monkeypatch):
+    """Falsifies: max_rows below 2, a table over the size cap, or a table that isn't UTF-8 text gets
+    a crash or a silently mangled answer instead of a refusal (findings 1, 8, 9)."""
+    sid = _table(monkeypatch, "Time,A\n0,1\n1,2\n")
+    with pytest.raises(Exception, match="greater than or equal to 2"):
+        await _read(sid, max_rows=1)
+    monkeypatch.setenv("VIVA_MCP_FETCH_MAX_BYTES", "10")
+    with pytest.raises(Exception, match="too large for this server to read"):
+        await _read(sid)
+    monkeypatch.delenv("VIVA_MCP_FETCH_MAX_BYTES")
+    with pytest.raises(Exception, match="is not UTF-8 text"):
+        await _read(_table(monkeypatch, "Time,\xb5M\n0,1\n".encode("latin-1"), sid=9))
+
+
+def test_read_results_table_memory_does_not_grow_with_the_table(monkeypatch):
+    """Falsifies: the tool holds the whole table in memory (review finding 1: ~9x the CSV, so two
+    calls on a large public table could exceed the pod's 1 GiB). Streaming keeps the peak well under
+    the table's own size."""
+    import tracemalloc
+
+    text = "Time," + ",".join(f"c{j}" for j in range(20)) + "\n" + "".join(
+        f"{k}," + ",".join(f"{k * (j + 1) * 1.000001}" for j in range(20)) + "\n" for k in range(25000)
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("reports/m/r.csv", text)
+    blob = buf.getvalue()
+
+    class _OneArchive:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def results(self, simulation_id):
+            return blob
+
+    monkeypatch.setattr(server, "_session", lambda: _OneArchive())
+    tracemalloc.start()
+    try:
+        res = server.read_results_table(1)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert res["rows_total"] == 25000 and res["stats"]["c19"]["max"] == 24999 * 20 * 1.000001
+    assert peak < len(text) / 4, (peak, len(text))
+
+
+async def test_read_results_table_never_sets_every_column_aside(monkeypatch):
+    """Falsifies: a table with no time column whose values never change comes back as row numbers
+    alone, every column set aside as a constant."""
+    res = await _read(_table(monkeypatch, "A,B\n1,2\n1,2\n"))
+    assert res["constants"] == {} and res["content"] == "row,A,B\n0,1,2\n1,1,2\n"

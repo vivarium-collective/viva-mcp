@@ -21,6 +21,7 @@ import contextvars
 import hashlib
 import csv
 import io
+import math
 import json
 import logging
 import os
@@ -28,13 +29,15 @@ import tempfile
 import threading
 import time
 import zipfile
+from array import array
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
 from anyio import to_thread
 from fastmcp import FastMCP
+from pydantic import Field
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
@@ -477,33 +480,107 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
 
 
 def _results_tables(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
-    """The CSV tables in a results archive: SED-ML reports first, then the rest, each by name."""
+    """The CSV tables in a results archive, in the order ``read_results_table`` picks its default:
+    SED-ML reports (under ``reports/``), then ``results.csv``, then any other, each group by name."""
     tables = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(".csv")]
-    return sorted(tables, key=lambda i: (not i.filename.startswith("reports/"), i.filename))
+    rank = lambda i: 0 if i.filename.startswith("reports/") else 1 if i.filename == "results.csv" else 2  # noqa: E731
+    return sorted(tables, key=lambda i: (rank(i), i.filename))
 
 
-def _column_stats(values: list[str], times: list[str] | None) -> dict[str, Any] | None:
-    """min / max / first / last of a numeric column (and the times of its min and max), else None."""
+def _unique(names: list[str]) -> list[str]:
+    """Column names made unique: a repeated name becomes ``name#2``, ``name#3``... so no column hides another."""
+    seen: dict[str, int] = {}
+    out = []
+    for name in names:
+        seen[name] = seen.get(name, 0) + 1
+        out.append(name if seen[name] == 1 else f"{name}#{seen[name]}")
+    return out
+
+
+def _some(names: list[str], limit: int = 20) -> str:
+    return str(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+class _Column:
+    """One column's running summary, built in a single pass: memory per column, not per row."""
+
+    __slots__ = ("first", "varies", "numeric", "lo", "hi", "lo_row", "hi_row", "lo_t", "hi_t",
+                 "first_num", "last_num", "left_out")
+
+    def __init__(self, first: str) -> None:
+        self.first, self.varies, self.numeric = first, False, True
+        self.lo = self.hi = self.first_num = self.last_num = None
+        self.lo_row = self.hi_row = -1
+        self.lo_t = self.hi_t = None
+        self.left_out = 0
+
+    def add(self, value: str, row: int, time_value: str | None) -> None:
+        if value != self.first:
+            self.varies = True
+        if not self.numeric:
+            return
+        if not value.strip():
+            self.left_out += 1
+            return
+        try:
+            x = float(value)
+        except ValueError:
+            self.numeric = False
+            return
+        if not math.isfinite(x):
+            self.left_out += 1
+            return
+        if self.first_num is None:
+            self.first_num = x
+        self.last_num = x
+        if self.lo is None or x < self.lo:
+            self.lo, self.lo_row, self.lo_t = x, row, time_value
+        if self.hi is None or x > self.hi:
+            self.hi, self.hi_row, self.hi_t = x, row, time_value
+
+    def stats(self) -> dict[str, Any] | None:
+        if not self.numeric:
+            return None
+        out: dict[str, Any] = {}
+        if self.lo is not None:
+            out = {"min": self.lo, "max": self.hi, "first": self.first_num, "last": self.last_num,
+                   "min_row": self.lo_row, "max_row": self.hi_row}
+            for key, t in (("min_at", self.lo_t), ("max_at", self.hi_t)):
+                try:
+                    at = float(t)  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(at):
+                    out[key] = at
+        if self.left_out:
+            out["left_out"] = self.left_out
+        return out or None
+
+
+def _table_rows(archive: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """The table's non-empty rows, streamed from the archive and decoded strictly as UTF-8."""
     try:
-        numbers = [float(v) for v in values]
-    except ValueError:
-        return None
-    if not numbers:
-        return None
-    lo = min(range(len(numbers)), key=numbers.__getitem__)
-    hi = max(range(len(numbers)), key=numbers.__getitem__)
-    stats: dict[str, Any] = {"min": numbers[lo], "max": numbers[hi], "first": numbers[0], "last": numbers[-1]}
-    if times is not None:
-        stats["min_at"], stats["max_at"] = float(times[lo]), float(times[hi])
-    return stats
+        with archive.open(info) as raw, io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as text:
+            for row in csv.reader(text):
+                if row:
+                    yield row
+    except UnicodeDecodeError:
+        raise ToolError(f"{info.filename!r} is not UTF-8 text") from None
+    except csv.Error as e:
+        raise ToolError(f"{info.filename!r} is not a readable CSV table: {e}") from None
+    except zipfile.BadZipFile:
+        raise ToolError(f"{info.filename!r} is damaged in the results archive") from None
 
 
-def _csv_text(header: list[str], rows: list[list[str]]) -> str:
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(header)
-    writer.writerows(rows)
-    return buf.getvalue()
+def _data_rows(archive: zipfile.ZipFile, info: zipfile.ZipInfo, width: int):
+    """The table's well-formed data rows (header skipped, rows of the wrong width left out), in order."""
+    rows = _table_rows(archive, info)
+    next(rows, None)
+    return (row for row in rows if len(row) == width)
+
+
+def _json_len(value: Any) -> int:
+    return len(json.dumps(value, default=str).encode("utf-8"))
 
 
 @mcp.tool
@@ -511,21 +588,32 @@ def read_results_table(
     simulation_id: int,
     file: str | None = None,
     columns: list[str] | None = None,
-    max_rows: int | None = None,
+    max_rows: Annotated[int, Field(ge=2)] | None = None,
 ) -> dict:
-    """The numbers in one CSV table of a finished run's results, reduced to fit one answer: use this
-    to plot, compare or summarize results (``fetch_results`` only lists a large table).
+    """Return the numbers in one CSV table of a finished run's results, reduced to fit one answer.
 
-    ``file`` is a table's name from ``tables`` (default: the first SED-ML report, else results.csv).
-    Columns whose value never changes are set aside in ``constants`` unless named in ``columns``; a
-    time column is always kept. Rows are thinned evenly (every ``every_nth`` row, first and last
-    always kept) until the table fits the size budget, or ``max_rows``. ``stats`` gives each column's
-    min, max, first and last value (and, with a time column, the times of its min and max), computed
-    on every row, not just the ones returned. Values are the table's own text, unrounded.
+    Use it to plot, compare or summarize results; ``fetch_results`` only lists a large table.
+    ``file`` is one of ``tables`` (default: the first SED-ML report under ``reports/``, else
+    ``results.csv``). A repeated column name is made unique as ``name#2``. A column named ``time``
+    (any case) is always kept; a table without one gets a ``row`` column (each row's 0-based index)
+    so thinned rows keep their place. Columns whose value never changes are listed once in
+    ``constants`` instead, unless named in ``columns``; ``columns`` (the table's full header) is
+    returned only when you didn't name any. Rows are thinned evenly (every ``every_nth`` row from the
+    first, plus the last) until the whole answer fits the inline size budget, or to at most
+    ``max_rows``. ``stats`` gives each numeric column's min, max, first and last value, the rows of
+    its min and max (``min_row``/``max_row``) and, with a time column, their times
+    (``min_at``/``max_at``), all computed on every row; blank, NaN and infinite values are left out
+    and counted in ``left_out``. ``rows_skipped`` counts rows whose field count differs from the
+    header's. Values are the table's own text, unrounded. A table too wide to fit asks you to name
+    fewer ``columns``.
     """
     with _session() as s:
         blob = s.results(simulation_id)
-    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile:
+        raise ToolError(f"run {simulation_id}'s results are not a readable archive") from None
+    with archive:
         tables = _results_tables(archive)
         if not tables:
             raise ToolError(f"run {simulation_id}'s results have no CSV table; fetch_results lists its files")
@@ -538,64 +626,102 @@ def read_results_table(
                 f"{info.filename!r} is too large for this server to read ({info.file_size} bytes); "
                 "use the download link from fetch_results"
             )
-        text = archive.read(info).decode("utf-8", errors="replace")
-    parsed = [row for row in csv.reader(io.StringIO(text)) if row]
-    if len(parsed) < 2:
-        raise ToolError(f"{info.filename!r} has no rows of data")
-    header, body = parsed[0], [r for r in parsed[1:] if len(r) == len(parsed[0])]
-    by_name = {name: i for i, name in enumerate(header)}
-    unknown = [c for c in (columns or []) if c not in by_name]
-    if unknown:
-        raise ToolError(f"no column named {unknown} in {info.filename!r}; its columns: {header}")
-    time_i = next((i for i, name in enumerate(header) if name.strip().lower() == "time"), None)
-    # A column counts as constant only across two or more rows, and never every column at once.
-    constants = {
-        name: body[0][i] for i, name in enumerate(header)
-        if len(body) > 1 and i != time_i and name not in (columns or []) and len({r[i] for r in body}) == 1
-    }
-    if len(constants) == len(header):
-        constants = {}
-    if columns:
-        keep = [by_name[c] for c in dict.fromkeys(columns)]
-    else:
-        keep = [i for i, name in enumerate(header) if name not in constants]
-    if time_i is not None and time_i not in keep:
-        keep.insert(0, time_i)
-    out_header = [header[i] for i in keep]
-    selected = [[r[i] for i in keep] for r in body]
-    times = [r[time_i] for r in body] if time_i is not None else None
-    stats = {}
-    for i in keep:
-        if i != time_i and (st := _column_stats([r[i] for r in body], times)) is not None:
-            stats[header[i]] = st
 
-    budget = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024)
-    n = len(selected)
-    # Every step-th row from the first, plus the last: at most max_rows rows (at least 2) in all.
-    step = max(1, -(-(n - 1) // (max(max_rows, 2) - 1))) if max_rows else 1
-    while True:
-        picks = list(range(0, n, step))
-        if picks[-1] != n - 1:
-            picks.append(n - 1)
-        content = _csv_text(out_header, [selected[i] for i in picks])
-        size = len(content.encode("utf-8"))
-        if size <= budget:
-            break
-        if len(picks) <= 2:
-            raise ToolError("these columns don't fit in one answer even as a few rows; ask for fewer `columns`")
-        step = max(step + 1, -(-step * size // budget))
-    return {
-        "simulation_id": simulation_id,
-        "file": info.filename,
-        "tables": [{"name": t.filename, "bytes": t.file_size} for t in tables],
-        "columns": header,
-        "constants": constants,
-        "rows_total": n,
-        "rows_returned": len(picks),
-        "every_nth": step,
-        "content": content,
-        "stats": stats,
-    }
+        # Pass 1: the header, and each column's running summary over every well-formed row.
+        rows = _table_rows(archive, info)
+        first = next(rows, None)
+        if first is None:
+            raise ToolError(f"{info.filename!r} has no rows of data")
+        header, width = _unique(first), len(first)
+        time_i = next((i for i, h in enumerate(header) if h.strip().lower() == "time"), None)
+        summary: list[_Column] = []
+        n = skipped = 0
+        for row in rows:
+            if len(row) != width:
+                skipped += 1
+                continue
+            if not summary:
+                summary = [_Column(v) for v in row]
+            t = row[time_i] if time_i is not None else None
+            for col, value in zip(summary, row):
+                col.add(value, n, t)
+            n += 1
+        if not n:
+            raise ToolError(f"{info.filename!r} has no rows of data")
+
+        by_name = {h: i for i, h in enumerate(header)}
+        unknown = [c for c in (columns or []) if c not in by_name]
+        if unknown:
+            raise ToolError(f"no column named {unknown} in {info.filename!r}; its columns: {_some(header)}")
+        if columns:
+            keep, constants = [by_name[c] for c in dict.fromkeys(columns)], {}
+        else:
+            constants = {
+                header[i]: col.first for i, col in enumerate(summary) if n > 1 and i != time_i and not col.varies
+            }
+            if len(constants) == width:
+                constants = {}
+            keep = [i for i in range(width) if header[i] not in constants]
+        if time_i is not None and time_i not in keep:
+            keep.insert(0, time_i)
+        index_col = None if time_i is not None else ("row" if "row" not in by_name else "_row")
+        out_header = ([index_col] if index_col else []) + [header[i] for i in keep]
+        stats = {header[i]: st for i in keep if i != time_i and (st := summary[i].stats()) is not None}
+
+        answer: dict[str, Any] = {
+            "simulation_id": simulation_id,
+            "file": info.filename,
+            "tables": [{"name": t.filename, "bytes": t.file_size} for t in tables],
+        }
+        if not columns:
+            answer["columns"] = header
+        answer.update({"constants": constants, "rows_total": n, "rows_skipped": skipped,
+                       "rows_returned": n, "every_nth": n, "stats": stats})
+
+        def fields(k: int, row: list[str]) -> list[str]:
+            return ([str(k)] if index_col else []) + [row[i] for i in keep]
+
+        # Pass 2: each row's size as it will be sent (JSON-escaped CSV line), so the thinning can be
+        # chosen to fit the whole answer, not only the table, under the budget.
+        line = io.StringIO()
+        line_writer = csv.writer(line, lineterminator="\n")
+
+        def sent_len(cells: list[str]) -> int:
+            line.seek(0)
+            line.truncate()
+            line_writer.writerow(cells)
+            return _json_len(line.getvalue()) - 2
+
+        room = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024) - _json_len(answer) - _json_len({"content": ""})
+        head = sent_len(out_header)
+        lens = array("L", (sent_len(fields(k, row)) for k, row in enumerate(_data_rows(archive, info, width))))
+        too_wide = ToolError(
+            f"{info.filename!r} has {width} columns, too many to show in one answer; ask for fewer "
+            f"`columns`, such as {_some(header)}"
+        )
+        if room < head + 2 * max(lens):
+            raise too_wide
+
+        def picked(step: int) -> list[int]:
+            ks = list(range(0, n, step))
+            return ks if ks[-1] == n - 1 else ks + [n - 1]
+
+        step = max(1, -(-(n - 1) // (max_rows - 1))) if max_rows and n > 1 else 1
+        while (size := head + sum(lens[k] for k in picked(step))) > room:
+            if len(picked(step)) <= 2:
+                raise too_wide
+            step = max(step + 1, -(-step * size // room))
+        wanted = set(picked(step))
+
+        # Pass 3: the rows to send.
+        out = io.StringIO()
+        out_writer = csv.writer(out, lineterminator="\n")
+        out_writer.writerow(out_header)
+        for k, row in enumerate(_data_rows(archive, info, width)):
+            if k in wanted:
+                out_writer.writerow(fields(k, row))
+    answer.update({"rows_returned": len(wanted), "every_nth": step, "content": out.getvalue()})
+    return answer
 
 
 @mcp.tool
