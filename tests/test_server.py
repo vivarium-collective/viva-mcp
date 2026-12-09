@@ -169,6 +169,15 @@ async def test_orient_tool_returns_playbook_and_honest_tool_map():
     assert not any(k in tools for k in ("list_studies", "run_study", "discovery_next"))
 
 
+@pytest.mark.asyncio
+async def test_tools_tuple_is_exactly_the_registered_tools():
+    """Falsifies: a registered tool is missing from ``_TOOLS``, so ``orient`` never tells the caller
+    it exists (read_results_table was, before review), or ``_TOOLS`` names a tool that isn't served."""
+    async with Client(server.mcp) as c:
+        registered = {t.name for t in await c.list_tools()}
+    assert {fn.__name__ for fn in server._TOOLS} == registered
+
+
 def test_instructions_mention_core_flow_and_token():
     text = server.INSTRUCTIONS
     for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results", "read_results_table",
