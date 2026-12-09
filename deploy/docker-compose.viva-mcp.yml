@@ -13,7 +13,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     # Or use a published image instead of building:
-    # image: ghcr.io/vivarium-collective/viva-mcp:0.2.0
+    # image: ghcr.io/vivarium-collective/viva-mcp:0.3.0
     restart: unless-stopped
     environment:
       # Point at the INTERNAL compose-api service when co-located (lower latency,

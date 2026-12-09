@@ -24,6 +24,14 @@ from viva_mcp import server
 
 DOC = '{"state": {"a": {"_type": "process", "address": "local:Example"}}}'
 
+#: A run whose results hold a SED-ML report shaped like a real one (BIOMD0000000012 on COPASI):
+#: a Time column, three changing columns, and two parameters that never change. Row 301's PX is
+#: the table's peak and falls on an odd row, so any thinning by 2 or more drops it from the rows.
+TABLE_RUN = 7
+REPORT = "Time,PX,PY,PZ,beta,n\n" + "".join(
+    f"{t / 100},{1000.123456789 if t == 301 else t * 0.5},{t * 0.25},{(t % 7) * 1.5},0.2,2.0\n" for t in range(1001)
+)
+
 
 class _Compose:
     """Stands in for compose-api: records each session's token and each call."""
@@ -85,9 +93,14 @@ class _Compose:
         _Compose.calls.append(("results", simulation_id))
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
-            z.writestr("simulation.pbg", '{"ok": true}')
-            z.writestr("big.json", "x" * 5000)
-            z.writestr("blob.bin", b"\xff\xfe\x00\x01")
+            if simulation_id == TABLE_RUN:
+                z.writestr("results.csv", "PX,PY\n1,2\n")  # no time column, like compose-api's
+                z.writestr("reports/model/report_for_task1.csv", REPORT)
+                z.writestr("task1.pbg", "{}")
+            else:
+                z.writestr("simulation.pbg", '{"ok": true}')
+                z.writestr("big.json", "x" * 5000)
+                z.writestr("blob.bin", b"\xff\xfe\x00\x01")
         return buf.getvalue()
 
     def download(self, *a, **kw):
@@ -156,6 +169,7 @@ async def test_hosted_fetch_results_inline_and_never_writes(monkeypatch):
     assert files["blob.bin"]["binary"] is True
     assert "path" not in res
     assert res["download_url"] == "https://compose.example.org/results/simulation/results/file?simulation_id=5"
+    assert "hint" not in res  # no truncated table, so no pointer to read_results_table
 
 
 async def test_fetch_results_inlines_smallest_first_and_picks_named_files(monkeypatch):
@@ -384,8 +398,10 @@ async def test_hosted_fetch_dataset_too_large_is_not_downloaded():
     assert "content" not in res and _calls("dataset_content") == []
 
 
-async def test_hosted_fetches_refuse_when_every_slot_is_busy(monkeypatch):
-    """Falsifies: concurrent hosted downloads are unbounded (review finding 4)."""
+@pytest.mark.parametrize("tool", ["fetch_results", "read_results_table"])  # each pulls an archive into memory
+async def test_hosted_fetches_refuse_when_every_slot_is_busy(monkeypatch, tool):
+    """Falsifies: concurrent hosted downloads are unbounded (review finding 4), for every tool
+    that pulls a results archive into memory."""
     monkeypatch.setattr(server, "_FETCH_WAIT", 0.05)
     server._install_hosted_middleware(server.mcp)
     slots = _policy().fetch_slots
@@ -394,7 +410,7 @@ async def test_hosted_fetches_refuse_when_every_slot_is_busy(monkeypatch):
     try:
         async with asgi_client(server.mcp) as c:
             with pytest.raises(Exception, match="busy fetching other results"):
-                await c.call_tool("fetch_results", {"simulation_id": 5})
+                await c.call_tool(tool, {"simulation_id": 5})
     finally:
         for _ in range(2):
             slots.release()
@@ -484,6 +500,9 @@ def test_main_http_turns_on_hosted_mode_and_installs_policy_once(monkeypatch):
     server.main()
     assert server._hosted()
     assert sum(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware) == 1
+    import logging
+
+    assert logging.getLogger("httpx").level == logging.WARNING  # main() configures hosted logging
 
 
 def test_main_stdio_installs_no_policy(monkeypatch):
@@ -494,3 +513,98 @@ def test_main_stdio_installs_no_policy(monkeypatch):
     server.main()
     assert not server._hosted()
     assert not any(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware)
+
+
+# ---- logging: what a caller asked for stays out of the hosted server's logs ----
+
+
+def test_hosted_logging_keeps_request_addresses_out(monkeypatch):
+    """A compose-api request address (search words, ids) is never logged; the server's own records are.
+
+    Reproduces a production start: the root logger has no handlers until ``_configure_hosted_logging``
+    runs, so its ``basicConfig`` takes effect (under pytest root already has handlers, which would make
+    it a no-op). The request goes through a real ``ComposeSession`` over httpx, so this fails if httpx's
+    INFO line ("HTTP Request: GET <url>") gets through, as it did under plain ``basicConfig(INFO)``, and
+    fails if the configuration stops letting the server's INFO records through.
+    """
+    import logging
+
+    import httpx
+    from compose_api_client.ext import ComposeSession
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    server._configure_hosted_logging()
+    records: list[logging.LogRecord] = []
+    capture = logging.Handler()
+    capture.emit = records.append
+    root.addHandler(capture)
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=[]))
+    with ComposeSession(base_url="https://compose.example", transport=transport) as s:
+        s.biomodels_search("secret-search-words", limit=3)
+    server.logger.info("tool_call tool=%r caller=%s", "search_biomodels", "anonymous")
+
+    logged = "\n".join(record.getMessage() for record in records)
+    assert "secret-search-words" not in logged
+    assert "tool_call tool='search_biomodels'" in logged
+
+
+# ---- read_results_table: a large table's numbers reach the caller, reduced to fit ----
+
+
+async def test_read_results_table_returns_a_large_report_reduced_to_fit(monkeypatch):
+    """Falsifies: a results table over the inline budget never reaches the caller (walkthrough 0:
+    fetch_results marked the 285 KB report truncated, and Claude could neither plot nor summarize it);
+    or the reduction loses the table's true extremes, its first or last row, or its time column."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "8000")
+    async with asgi_client(server.mcp) as c:
+        listed = (await c.call_tool("fetch_results", {"simulation_id": TABLE_RUN})).data
+        res = (await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN})).data
+    report = {f["name"]: f for f in listed["files"]}["reports/model/report_for_task1.csv"]
+    assert report.get("truncated") is True and "content" not in report  # the gap this tool closes
+    assert "read_results_table" in listed["hint"]  # and fetch_results points the caller to it
+
+    assert res["file"] == "reports/model/report_for_task1.csv"  # the report, not results.csv
+    assert [t["name"] for t in res["tables"]] == ["reports/model/report_for_task1.csv", "results.csv"]
+    assert res["constants"] == {"beta": "0.2", "n": "2.0"}
+    lines = res["content"].splitlines()
+    assert lines[0] == "Time,PX,PY,PZ"
+    assert len(res["content"].encode()) <= 8000
+    assert res["rows_total"] == 1001 and res["every_nth"] > 1
+    assert res["rows_returned"] == len(lines) - 1 < 1001
+    assert lines[1].startswith("0.0,") and lines[-1].startswith("10.0,")
+    assert "1000.123456789" not in res["content"]  # the peak row was thinned out of the rows...
+    assert res["stats"]["PX"]["max"] == 1000.123456789  # ...but the stats come from every row
+    assert res["stats"]["PX"]["max_at"] == 3.01
+    assert res["stats"]["PY"]["last"] == 250.0
+
+
+async def test_read_results_table_named_columns_and_files(monkeypatch):
+    """Falsifies: a caller can't narrow the table to the columns they asked for (in their order,
+    with time kept) and get every row back, or can't pick another table."""
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN, "columns": ["PZ", "PX"]})).data
+        other = (await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN, "file": "results.csv"})).data
+        few = (await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN, "max_rows": 11})).data
+    assert res["content"].splitlines()[0] == "Time,PZ,PX"
+    assert (res["rows_returned"], res["every_nth"]) == (1001, 1)
+    assert "1000.123456789" in res["content"]
+    assert other["content"] == "PX,PY\n1,2\n" and other["stats"]["PX"]["max"] == 1.0
+    assert (few["rows_returned"], few["every_nth"]) == (11, 100)
+
+
+async def test_read_results_table_refusals_name_what_exists(monkeypatch):
+    """Falsifies: a wrong table or column name fails without saying what the caller could ask for."""
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match=r"no table named 'x.csv'.*'results.csv'"):
+            await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN, "file": "x.csv"})
+        with pytest.raises(Exception, match=r"no column named \['QQ'\].*'PX'"):
+            await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN, "columns": ["QQ"]})
+        with pytest.raises(Exception, match="have no CSV table"):
+            await c.call_tool("read_results_table", {"simulation_id": 5})
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "20")
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match="don't fit in one answer"):
+            await c.call_tool("read_results_table", {"simulation_id": TABLE_RUN})

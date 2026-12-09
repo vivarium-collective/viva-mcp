@@ -129,6 +129,7 @@ async def test_all_expected_tools_registered():
         "run_simulation",
         "simulation_status",
         "fetch_results",
+        "read_results_table",
         "list_simulations",
         "cancel_simulation",
         # P2
@@ -170,7 +171,7 @@ async def test_orient_tool_returns_playbook_and_honest_tool_map():
 
 def test_instructions_mention_core_flow_and_token():
     text = server.INSTRUCTIONS
-    for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results",
+    for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results", "read_results_table",
                    "COMPOSE_API_TOKEN", "viva-local"):
         assert phrase in text, phrase
 
