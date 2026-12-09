@@ -810,6 +810,7 @@ _TOOLS = (
     run_simulation,
     simulation_status,
     fetch_results,
+    read_results_table,
     list_simulations,
     cancel_simulation,
     simulation_detail,
