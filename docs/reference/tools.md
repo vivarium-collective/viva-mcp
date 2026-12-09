@@ -172,13 +172,37 @@ Ask
 : *"What results did run 14377 produce?"*
 
 Good to know
-: Tables of numbers are usually larger than {{ inline }} and come only as the download link
-  ([how to get them into your chat](../guides/read-results.md#getting-the-numbers-into-your-chat)).
+: Tables of numbers are usually larger than {{ inline }}, so they're listed without their text.
+  Claude reads their numbers with `read_results_table` instead.
+
+### `read_results_table`
+
+{bdg-warning}`Arrives with the next release`
+
+What it does
+: The numbers in one table of a finished run's results, reduced to fit in a single answer, so that
+  Claude can plot them, compare runs and summarize them. Columns whose value never changes (such as a
+  model's fixed parameters) are listed once with their value instead of on every row. The time column
+  is always kept. If the table is still too large, it keeps every second, third or n-th row, evenly
+  spaced, always including the first and last. It also gives each column's lowest, highest, first
+  and last value, and the times of the lowest and highest, worked out from every row.
+
+You can give
+: The simulation id; optionally which table (the model's report is the default), which columns, and
+  at most how many rows.
+
+Ask
+: *"Plot PX, PY and PZ against Time for run 14377."* or *"Compare PY in runs 14377 and 14378."*
+
+Good to know
+: Values are exactly as the simulator wrote them, not rounded. Asking for fewer columns gets you more
+  rows, often all of them.
 
 ### `list_datasets`
 
 What it does
-: The extra data files (datasets) a run published, or all the datasets you can see.
+: A run's files listed one by one as datasets, each with a kind and size: its result files, its input,
+  and the cluster's log of the job. Without a simulation id, all the datasets you can see.
 
 You can give
 : A simulation id; a kind or search words; how many.

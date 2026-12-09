@@ -149,9 +149,62 @@ Claude yet ([Check on a run](guides/check-on-a-run.md#stopping-a-run)).
 ### Results came back without the numbers
 
 The tables of numbers are usually larger than the {{ inline }} the connector passes into a chat, so
-they're listed without their text (marked *truncated*) and come only as a download link.
-[Read results](guides/read-results.md#getting-the-numbers-into-your-chat) shows how to get them into
-your chat.
+`fetch_results` lists them without their text (marked *truncated*). Ask for what you want from the
+numbers, such as a plot or a peak, and Claude reads them with `read_results_table`
+([Read results](guides/read-results.md#getting-the-numbers-into-your-chat)).
+
+If Claude instead tries to download the link with its own code or web fetching, it usually fails: that
+address is often blocked for Claude. Ask it to use `read_results_table`.
+
+### Reading a results table
+
+These come from `read_results_table`, the tool Claude uses to read a table's numbers. Each says what to
+ask for instead, and Claude usually corrects itself without you doing anything.
+
+```{code-block} text
+:class: viva-message
+
+no table named 'report.csv' in run 14377's results; its tables: ['reports/BIOMD0000000012_url/autogen_report_for_task1.csv', 'results.csv']
+```
+
+```{code-block} text
+:class: viva-message
+
+no column named ['P1'] in 'reports/BIOMD0000000012_url/autogen_report_for_task1.csv'; its columns: ['Time', 'PX', 'PY', 'PZ', 'X', 'Y', 'Z', 'beta', 'alpha0', 'alpha', 'eff', 'n', 'KM', 'tau_mRNA', 'tau_prot', 't_ave', 'kd_mRNA', 'kd_prot', 'k_tl', 'a_tr', 'ps_a', 'ps_0', 'a0_tr', 'cell']
+```
+
+A table or column name was wrong. The message lists the real ones; ask again with one of them.
+
+```{code-block} text
+:class: viva-message
+
+these columns don't fit in one answer even as a few rows; ask for fewer `columns`
+```
+
+The table has too many changing columns to fit in one answer. Ask for the few quantities you need, for
+example *"just PX, PY and PZ"*.
+
+```{code-block} text
+:class: viva-message
+
+run 14377's results have no CSV table; fetch_results lists its files
+```
+
+```{code-block} text
+:class: viva-message
+
+'results.csv' has no rows of data
+```
+
+```{code-block} text
+:class: viva-message
+
+'results.csv' is too large for this server to read (90000000 bytes); use the download link from fetch_results
+```
+
+The run produced no table, an empty one, or one too large for the connector to read (over
+{{ dataset_max }}). Ask Claude which files the run produced, and use the download link for the
+whole set.
 
 ### Busy fetching
 

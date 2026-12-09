@@ -15,7 +15,7 @@ to do when you hit one.
 | Requests without an account | {{ anon_rps }} per second, bursts of up to {{ anon_burst }} | Everyone without an account, together |
 | Requests with an account {bdg-secondary}`Planned` | {{ rate_rps }} per second, bursts of up to {{ rate_burst }} | Each account separately |
 | Downloads at once | {{ fetch_slots }}, each waiting up to {{ fetch_wait }} for its turn | Everyone, together |
-| Text passed into the chat | {{ inline }} per answer | Each `fetch_results` or `fetch_dataset` answer |
+| Text passed into the chat | {{ inline }} per answer | Each `fetch_results`, `fetch_dataset` or `read_results_table` answer |
 | Your own composite | {{ document }} | Each composite you submit |
 | Largest dataset the connector downloads | {{ dataset_max }}; larger ones come as a link only | Each dataset |
 | Catalog answers | Up to {{ cache }} old | `catalog`, `list_environments`, `list_processes`, `list_steps`, `list_simulators`, without an account |
@@ -73,8 +73,9 @@ this server is busy fetching other results; try again in a minute
 ## Size limits
 
 Answers are kept to a size a chat can hold. A file larger than {{ inline }} comes as a **download
-link** instead of text; [Read results](../guides/read-results.md#getting-the-numbers-into-your-chat)
-shows how to get it into your chat anyway.
+link** instead of text. For a table, `read_results_table` fits its numbers into {{ inline }} by
+listing fixed values once and keeping evenly spaced rows
+([Read results](../guides/read-results.md#getting-the-numbers-into-your-chat)).
 
 ## Catalog answers
 

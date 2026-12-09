@@ -115,18 +115,21 @@ model this size finishes in about half a minute. Then ask:
 
 > *"Are they finished? If so, what results did the COPASI run produce?"*
 
-Claude lists the result files and a **download link**. The small files come with their text. The
-tables of numbers are larger than the connector passes into a chat ({{ inline }} at a time), so for
-those you only get the link.
+Claude lists the result files and a **download link** to all of them. The small files come with
+their text. The tables of numbers are larger than the connector passes into a chat at once
+({{ inline }}), so they're listed without their contents. Step 6 gets their numbers.
 
 ## Step 6: Plot it
 
-1. Open the download link in your browser. It downloads a `.zip` file. Unzip it.
-2. Find `reports/BIOMD0000000012_url/autogen_report_for_task1.csv`. It has a `Time` column followed
-   by one column per quantity.
-3. Attach that file to your chat and ask:
+Ask:
 
-   > *"Plot PX, PY and PZ against Time."*
+> *"Plot PX, PY and PZ against Time for the COPASI run."*
+
+Claude reads the numbers from the run's report table with `read_results_table` and draws the chart.
+That tool fits the table into one answer: the model's fixed parameters are listed once instead of on
+every row, and if it's still too large, evenly spaced rows are kept, always including the first and
+last. Each quantity's lowest and highest values, and when they occur, are worked out from every row,
+so a summary never misses a peak.
 
 The run covers the first 10 minutes of model time, the time span set by the simulation description
 that comes with this model, so the plot shows the three proteins building up from zero rather than the

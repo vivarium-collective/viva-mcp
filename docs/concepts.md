@@ -110,7 +110,8 @@ Connector
 : An add-on that gives Claude extra tools. viva-mcp is one.
 
 Dataset
-: An extra data file a run publishes separately from its main results. Many runs have none.
+: One of a run's files, listed on its own with a kind (table, log, input and so on) and a size: each
+  result file, plus the run's input and the computing cluster's log of the job.
 
 Environment
 : A prepared software setup on the cluster that runs happen in, with a fixed set of installed packages.

@@ -26,6 +26,7 @@ it matters to you.
 - for each tool call, the tool's name and whether the request carried an account credential
 - every request it makes to compose-api, **including the request's web address**. Addresses contain
   what identifies the request: your search words, and the model, project, simulation and dataset ids.
+  {bdg-warning}`Changes with the next release`: from then on, these addresses aren't logged.
 - requests refused because of a limit
 - when a tool call fails, the error, which can name the compose-api request involved (such as a
   simulation id, never search words)

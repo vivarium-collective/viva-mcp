@@ -40,23 +40,39 @@ course the model's SED-ML asks for, over the time span it sets, and it's the one
 defined in its SBML.
 
 :::{important}
-The tables of numbers are usually bigger than {{ inline }}, so Claude sees them listed but doesn't get
+The tables of numbers are usually bigger than {{ inline }}, so `fetch_results` lists them without
 their contents. This limit keeps one answer from flooding your chat ([Limits](../reference/limits.md)).
+The next section is how Claude gets their numbers.
 :::
 
 ## Getting the numbers into your chat
 
-1. Ask Claude for the **download link**. It looks like
-   `https://compose.cam.uchc.edu/results/simulation/results/file?simulation_id=14377`. For a public
-   run anyone can open it, no sign-in needed.
-2. Open it in your browser. It downloads a `.zip` file. Unzip it.
-3. Attach the report CSV (in the `reports` folder) to your chat, and ask what you want:
+Ask for what you want from the numbers, and Claude reads them with `read_results_table`:
 
-   > *"Here's the report from run 14377. Plot PX, PY and PZ against Time, and tell me which protein
-   > peaks first."*
+> *"Plot PX, PY and PZ against Time for run 14377, and tell me which protein peaks first."*
 
-Claude Science can also run code. If that code is allowed to reach the internet in your setup, you
-can ask Claude to download and unzip the link itself; if it can't, use the steps above.
+That tool fits one table into a single answer:
+
+- **Fixed values are listed once.** Columns whose value never changes, such as a model's parameters,
+  are set aside with their value instead of filling every row. For the repressilator's COPASI report
+  that's 17 of its 24 columns.
+- **Rows are thinned evenly if needed.** If the table is still too large, every second, third or n-th
+  row is kept, evenly spaced, always including the first and last. The answer says which. The
+  repressilator's report comes back as 501 of its 1,001 time points; asking for only PX, PY and PZ
+  gets all 1,001.
+- **Each quantity's range comes from every row.** Its lowest, highest, first and last values, and when
+  the lowest and highest occur, are worked out before any thinning, so a summary never misses a peak.
+
+Values are exactly as the simulator wrote them, not rounded. To compare simulators, ask about both
+runs: *"Compare PY in runs 14377 and 14378."*
+
+### Getting the whole files
+
+To keep a run's files, or to open them in your own software, ask Claude for the **download link**. It
+looks like `https://compose.cam.uchc.edu/results/simulation/results/file?simulation_id=14377` and
+downloads everything as one `.zip` file. For a public run anyone can open it, no sign-in needed. Claude
+itself usually can't open that link: the code it runs and its web fetching are often not allowed to
+reach that address, which is why the connector passes the numbers instead.
 
 ## Asking for particular files
 
@@ -65,17 +81,21 @@ Name the files you want:
 > *"From run 14377, give me just task1.pblang."*
 
 Claude passes the names to `fetch_results`, and only those files' text is included. The same
-{{ inline }} limit applies, so naming a large file doesn't make its text come through.
+{{ inline }} limit applies, so naming a large file doesn't make its text come through; for a table,
+`read_results_table` does.
 
 ## Datasets
 
-Some runs also publish **datasets**: extra data files announced separately from the main results. Many
-runs have none (the repressilator run had none).
+A run also lists its files as **datasets**, one by one, each with a kind and a size: every result file
+(the tables, the plot, the model, the snapshots), and a few more that aren't in the results download,
+such as the run's input, the computing cluster's log of the job (`job.out`), and the original
+simulation archive.
 
 > *"Does run 14377 have any datasets?"*
 
 Claude uses `list_datasets`, then `fetch_dataset` for one you pick. A dataset up to {{ inline }} comes
-with its text; a larger one comes as its size and a download link.
+with its text; a larger one comes as its size and a download link. For the numbers in a large table,
+Claude uses `read_results_table` instead.
 
 ## Someone else's run
 

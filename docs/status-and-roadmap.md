@@ -12,6 +12,7 @@ changes, watch the project's [releases on GitHub](https://github.com/vivarium-co
 | Run published models without an account | `run_biomodel`, `run_biosimulations_project` | {bdg-success}`Built` |
 | Check on runs: status, details, events, trace, recent runs | `simulation_status`, `simulation_detail`, `simulation_events`, `simulation_trace`, `list_simulations` | {bdg-success}`Built` |
 | Results and datasets in the chat, with download links | `fetch_results`, `list_datasets`, `fetch_dataset` | {bdg-success}`Built` |
+| Results tables' numbers in the chat, for plots and summaries (`read_results_table`) | Written; ships in the next release | {bdg-warning}`In progress` |
 | Explore the classes you can build composites from | `catalog`, `list_environments`, `list_processes`, `list_steps`, `list_simulators` | {bdg-success}`Built` |
 | Fair-use limits and safeguards | [Limits](reference/limits.md) | {bdg-success}`Built` |
 | A built-in guide Claude can read (`orient`) | Written; ships in the next release | {bdg-warning}`In progress` |
@@ -27,8 +28,12 @@ address is live.
 cluster, at `https://compose.cam.uchc.edu/mcp`. When it's live, this page and
 [Getting started](getting-started.md) will say so.
 
-**`orient`.** A tool that gives Claude a short guide to the connector, so it keeps to the routine even
-in long chats. It's written and ships in the release after the first deploy.
+**The next release (0.3.0).** Written and tested, not yet released:
+
+- `orient`, a short guide Claude can read, so it keeps to the routine even in long chats;
+- `read_results_table`, which passes a results table's numbers into the chat so Claude can plot and
+  summarize them. Without it, tables come only as a download link, which Claude usually can't open;
+- the connector's logs stop recording what you searched for ([Privacy](reference/privacy.md)).
 
 ## Planned
 
@@ -51,8 +56,6 @@ None of these is scheduled yet. If one matters to you, say so on the
 - **Reading a comparison's verdict.** compose-api compares a model's results across simulators, but the
   connector can't read that comparison back yet
   ([details](guides/run-a-published-model.md#about-the-comparison)).
-- **Large tables in the chat.** Tables over {{ inline }} come only as a download link
-  ([how to get them into your chat](guides/read-results.md#getting-the-numbers-into-your-chat)).
 - **A clear message when cancelling without an account.** The current one talks about signing in again
   and `auth0_domain` settings ([details](troubleshooting.md#a-message-about-signing-in-again)).
 - **Your own SBML model.** compose-api can run an SBML model or SED-ML archive of your own, but the

@@ -66,9 +66,9 @@ Once both say **completed**:
 
 > *"What results did the COPASI run produce?"*
 
-The tables of numbers usually come as a download link: see
-[Read results](read-results.md#getting-the-numbers-into-your-chat) for how to get them into your chat
-and plot them.
+The tables of numbers are too large to come with their text, so to plot or compare them, ask for
+that and Claude reads them with `read_results_table`
+([Read results](read-results.md#getting-the-numbers-into-your-chat)).
 
 ### About the comparison
 
