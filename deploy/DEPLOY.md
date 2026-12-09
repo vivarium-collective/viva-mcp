@@ -183,9 +183,10 @@ redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.2.1**
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.3.0**
 (0.2.0: hosted policy and curated public-model tools; 0.2.1: the `orient` tool, and request
-addresses kept out of hosted logs).
+addresses kept out of hosted logs; 0.3.0: `read_results_table`, a results table's numbers
+reduced to fit one answer).
 
 ## Listing it
 

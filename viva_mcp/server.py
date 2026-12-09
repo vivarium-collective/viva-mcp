@@ -19,6 +19,7 @@ import datetime as _dt
 import enum
 import contextvars
 import hashlib
+import csv
 import io
 import json
 import logging
@@ -60,7 +61,7 @@ RUN_TAG = "viva-mcp"
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
 
 #: Tools that download results into this server's memory when hosted: they queue for a slot.
-FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset"})
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
 CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
@@ -93,7 +94,9 @@ list_steps / list_processes / list_simulators show which process and step classe
 use.
 
 Runs are detached: a run_* call returns a simulation id; poll simulation_status(id) until terminal, \
-then fetch_results(id). Inspect a run with simulation_detail / simulation_events / simulation_trace, \
+then fetch_results(id). To read, chart or summarize a results table's numbers, use \
+read_results_table(id): it returns the table reduced to fit (constant columns set aside, rows evenly \
+thinned) plus each column's range, computed on every row. Inspect a run with simulation_detail / simulation_events / simulation_trace, \
 and its advertised data files with list_datasets / fetch_dataset. whoami confirms the connector can \
 reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
 
@@ -441,21 +444,26 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
 
     On a hosted server: lists every file in the results archive and returns text inline, smallest
     first, up to a size budget; call again with ``files`` (names from that list) to read particular
-    files, e.g. a ``reports/...csv``. ``download_url`` is the whole archive. ``dest_dir`` is not
-    accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default)
-    and returns its path and size.
+    files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
+    ``read_results_table``. ``download_url`` is the whole archive. ``dest_dir`` is not accepted
+    there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
+    its path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
         with _session() as s:
             blob = s.results(simulation_id)
-        return {
+        listed = _inline_files(blob, files)
+        out = {
             "simulation_id": simulation_id,
             "bytes": len(blob),
-            "files": _inline_files(blob, files),
+            "files": listed,
             "download_url": f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}",
         }
+        if any(f.get("truncated") and f["name"].lower().endswith(".csv") for f in listed):
+            out["hint"] = "read_results_table(simulation_id, file=...) returns a truncated table's numbers"
+        return out
     out_dir = Path(dest_dir).expanduser() if dest_dir else Path(tempfile.mkdtemp(prefix="viva-mcp-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     with _session() as s:
@@ -465,6 +473,128 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
         "simulation_id": simulation_id,
         "path": str(p),
         "bytes": p.stat().st_size if p.exists() else None,
+    }
+
+
+def _results_tables(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """The CSV tables in a results archive: SED-ML reports first, then the rest, each by name."""
+    tables = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(".csv")]
+    return sorted(tables, key=lambda i: (not i.filename.startswith("reports/"), i.filename))
+
+
+def _column_stats(values: list[str], times: list[str] | None) -> dict[str, Any] | None:
+    """min / max / first / last of a numeric column (and the times of its min and max), else None."""
+    try:
+        numbers = [float(v) for v in values]
+    except ValueError:
+        return None
+    if not numbers:
+        return None
+    lo = min(range(len(numbers)), key=numbers.__getitem__)
+    hi = max(range(len(numbers)), key=numbers.__getitem__)
+    stats: dict[str, Any] = {"min": numbers[lo], "max": numbers[hi], "first": numbers[0], "last": numbers[-1]}
+    if times is not None:
+        stats["min_at"], stats["max_at"] = float(times[lo]), float(times[hi])
+    return stats
+
+
+def _csv_text(header: list[str], rows: list[list[str]]) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    return buf.getvalue()
+
+
+@mcp.tool
+def read_results_table(
+    simulation_id: int,
+    file: str | None = None,
+    columns: list[str] | None = None,
+    max_rows: int | None = None,
+) -> dict:
+    """The numbers in one CSV table of a finished run's results, reduced to fit one answer: use this
+    to plot, compare or summarize results (``fetch_results`` only lists a large table).
+
+    ``file`` is a table's name from ``tables`` (default: the first SED-ML report, else results.csv).
+    Columns whose value never changes are set aside in ``constants`` unless named in ``columns``; a
+    time column is always kept. Rows are thinned evenly (every ``every_nth`` row, first and last
+    always kept) until the table fits the size budget, or ``max_rows``. ``stats`` gives each column's
+    min, max, first and last value (and, with a time column, the times of its min and max), computed
+    on every row, not just the ones returned. Values are the table's own text, unrounded.
+    """
+    with _session() as s:
+        blob = s.results(simulation_id)
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        tables = _results_tables(archive)
+        if not tables:
+            raise ToolError(f"run {simulation_id}'s results have no CSV table; fetch_results lists its files")
+        names = [t.filename for t in tables]
+        info = tables[0] if file is None else next((t for t in tables if t.filename == file), None)
+        if info is None:
+            raise ToolError(f"no table named {file!r} in run {simulation_id}'s results; its tables: {names}")
+        if info.file_size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
+            raise ToolError(
+                f"{info.filename!r} is too large for this server to read ({info.file_size} bytes); "
+                "use the download link from fetch_results"
+            )
+        text = archive.read(info).decode("utf-8", errors="replace")
+    parsed = [row for row in csv.reader(io.StringIO(text)) if row]
+    if len(parsed) < 2:
+        raise ToolError(f"{info.filename!r} has no rows of data")
+    header, body = parsed[0], [r for r in parsed[1:] if len(r) == len(parsed[0])]
+    by_name = {name: i for i, name in enumerate(header)}
+    unknown = [c for c in (columns or []) if c not in by_name]
+    if unknown:
+        raise ToolError(f"no column named {unknown} in {info.filename!r}; its columns: {header}")
+    time_i = next((i for i, name in enumerate(header) if name.strip().lower() == "time"), None)
+    # A column counts as constant only across two or more rows, and never every column at once.
+    constants = {
+        name: body[0][i] for i, name in enumerate(header)
+        if len(body) > 1 and i != time_i and name not in (columns or []) and len({r[i] for r in body}) == 1
+    }
+    if len(constants) == len(header):
+        constants = {}
+    if columns:
+        keep = [by_name[c] for c in dict.fromkeys(columns)]
+    else:
+        keep = [i for i, name in enumerate(header) if name not in constants]
+    if time_i is not None and time_i not in keep:
+        keep.insert(0, time_i)
+    out_header = [header[i] for i in keep]
+    selected = [[r[i] for i in keep] for r in body]
+    times = [r[time_i] for r in body] if time_i is not None else None
+    stats = {}
+    for i in keep:
+        if i != time_i and (st := _column_stats([r[i] for r in body], times)) is not None:
+            stats[header[i]] = st
+
+    budget = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024)
+    n = len(selected)
+    # Every step-th row from the first, plus the last: at most max_rows rows (at least 2) in all.
+    step = max(1, -(-(n - 1) // (max(max_rows, 2) - 1))) if max_rows else 1
+    while True:
+        picks = list(range(0, n, step))
+        if picks[-1] != n - 1:
+            picks.append(n - 1)
+        content = _csv_text(out_header, [selected[i] for i in picks])
+        size = len(content.encode("utf-8"))
+        if size <= budget:
+            break
+        if len(picks) <= 2:
+            raise ToolError("these columns don't fit in one answer even as a few rows; ask for fewer `columns`")
+        step = max(step + 1, -(-step * size // budget))
+    return {
+        "simulation_id": simulation_id,
+        "file": info.filename,
+        "tables": [{"name": t.filename, "bytes": t.file_size} for t in tables],
+        "columns": header,
+        "constants": constants,
+        "rows_total": n,
+        "rows_returned": len(picks),
+        "every_nth": step,
+        "content": content,
+        "stats": stats,
     }
 
 
@@ -549,7 +679,8 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
-    ``download_url``; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
+    ``download_url``; for the numbers of a run's results table that is too large, use
+    ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
     (a temp dir by default) and returns the path and size.
     """
     if _hosted():
