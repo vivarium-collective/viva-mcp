@@ -1,0 +1,248 @@
+# Tools
+
+The connector gives Claude the tools below. You never have to name a tool; describe what you want and
+Claude picks. Knowing them helps you follow what Claude is doing, and set
+[tool permissions](../getting-started.md#step-3-decide-what-claude-may-do-without-asking) sensibly.
+
+**Starts runs** marks the three tools that start computation on the shared service and use the
+[run budget](limits.md#the-run-budget). Every other tool only reads.
+
+```{include} ../_snippets/status.md
+```
+
+## Getting oriented
+
+### `orient`
+
+{bdg-warning}`Arrives with the next release`
+
+What it does
+: Gives Claude a short guide to the connector: the two ways to run something, the start, check and
+  fetch routine, and a one-line summary of every tool.
+
+Ask
+: *"How does the viva-mcp connector work?"*. Claude may also call it by itself when it's unsure.
+
+### `whoami`
+
+What it does
+: Checks that the connector can reach compose-api. Reports whether you're using it anonymously or with
+  an account, and compose-api's version.
+
+Ask
+: *"Is the viva-mcp connector working?"*
+
+Good to know
+: `hosted: true` means the shared hosted connector; `token_source: anonymous` means no account, which
+  is normal today. A `health_error` entry means compose-api didn't answer.
+
+## Published models (no account needed)
+
+### `search_biomodels`
+
+What it does
+: Searches BioModels and returns matching models' ids, names, formats and links.
+
+You can give
+: Search words; how many results; whether to include non-curated models (curated only by default).
+
+Ask
+: *"Search BioModels for cell cycle models."*
+
+### `run_biomodel`
+
+**Starts runs**: one per simulator (and per simulation task).
+
+What it does
+: Runs a BioModels model on one or more simulators. compose-api also compares their results.
+
+You can give
+: The model id (from `search_biomodels`); which simulators: COPASI, Tellurium, VCell (all three if you
+  don't say).
+
+You get
+: One simulation id per run, the quantities that will be reported, and any warnings.
+
+Ask
+: *"Run BIOMD0000000012 with COPASI and Tellurium."*
+
+Good to know
+: Runs are public. The comparison's verdict can't be read back through the connector yet
+  ([details](../guides/run-a-published-model.md#about-the-comparison)).
+
+### `search_biosimulations`
+
+What it does
+: Searches BioSimulations projects and returns their ids and links.
+
+You can give
+: Search words; how many results.
+
+Ask
+: *"Find BioSimulations projects about Lotka-Volterra."*
+
+### `run_biosimulations_project`
+
+**Starts runs**: one per simulator and simulation task.
+
+What it does
+: Re-runs a published BioSimulations project. compose-api also compares the result with what its
+  authors published.
+
+You can give
+: The project id (from `search_biosimulations`); which simulators (all three if you don't say).
+
+You get
+: One simulation id per run, the quantities that will be reported, and any warnings.
+
+Ask
+: *"Re-run Lotka-Volterra-Andrews with Tellurium."*
+
+## Checking on runs
+
+### `simulation_status`
+
+What it does
+: A run's current status: `submitting`, waiting, `running`, `completed`, `failed` and so on
+  ([all statuses](../guides/check-on-a-run.md#is-it-finished)).
+
+Ask
+: *"Is run 14377 finished?"*
+
+### `simulation_detail`
+
+What it does
+: One run in full: start and end times, visibility, where it came from, environment version, labels,
+  queue position if held, how many events and datasets it has, and its error message if it failed.
+
+Ask
+: *"Give me the details of run 14377."*
+
+### `simulation_events`
+
+What it does
+: A run's log of events, in order, a page at a time. Can show only errors, or one kind of event.
+
+Ask
+: *"Why did run 14377 fail?"* or *"Show only the errors for run 14377."*
+
+### `simulation_trace`
+
+What it does
+: A run's trace: the stages it went through, with timings. Empty for runs that record none.
+
+Ask
+: *"Where did run 14377 spend its time?"*
+
+### `list_simulations`
+
+What it does
+: Recent runs on the service, newest first; can filter by status. Without an account it lists
+  everyone's public runs.
+
+You can give
+: How many; a status. Only your own runs: needs an account {bdg-secondary}`Planned`.
+
+Ask
+: *"List the 10 most recent failed runs."*
+
+### `cancel_simulation`
+
+{bdg-warning}`Needs an account`
+
+What it does
+: Asks the service to stop a run that's waiting or running.
+
+Good to know
+: Needs a compose-api account, which you can't connect from Claude yet. Without one it fails with a
+  [message about signing in](../troubleshooting.md#a-message-about-signing-in-again).
+
+## Results
+
+### `fetch_results`
+
+What it does
+: A finished run's results: every file listed with its size, the smallest files' text (up to
+  {{ inline }} in all), and a download link to everything as a `.zip`.
+
+You can give
+: The simulation id; optionally, the names of the files you want.
+
+Ask
+: *"What results did run 14377 produce?"*
+
+Good to know
+: Tables of numbers are usually larger than {{ inline }} and come only as the download link
+  ([how to get them into your chat](../guides/read-results.md#getting-the-numbers-into-your-chat)).
+
+### `list_datasets`
+
+What it does
+: The extra data files (datasets) a run published, or all the datasets you can see.
+
+You can give
+: A simulation id; a kind or search words; how many.
+
+Ask
+: *"Does run 14377 have any datasets?"*
+
+### `fetch_dataset`
+
+What it does
+: One dataset: its text if it's up to {{ inline }}, otherwise its size; a download link either way.
+
+Ask
+: *"Fetch the first dataset of run 14377."*
+
+## Your own model
+
+### `run_simulation`
+
+**Starts runs**. {bdg-warning}`Needs an account`
+
+What it does
+: Runs your own process-bigraph composite, given as the file's text.
+
+You can give
+: The composite (at most {{ document }}); optionally how long to simulate, a description, and a
+  prebuilt simulator environment by name (otherwise the service works out the environment).
+
+Good to know
+: Without an account it refuses and suggests a published model instead
+  ([Your own model](../guides/your-own-model.md)).
+
+### `catalog`
+
+What it does
+: Every package installed on the service: its curation level (tested, installable or listed), source,
+  and which environments include it. The best starting point for building a composite.
+
+Ask
+: *"What's in the compose-api catalog?"*
+
+### `list_environments`
+
+What it does
+: The environments runs happen in, and which packages each includes.
+
+Ask
+: *"List the environments and what each one includes."*
+
+### `list_processes`
+
+What it does
+: The process classes registered directly with compose-api, with their inputs.
+
+### `list_steps`
+
+What it does
+: The step classes registered directly with compose-api, with their inputs.
+
+### `list_simulators`
+
+What it does
+: Every prebuilt simulator setup the service knows, in full, including how each was built.
+
+Good to know
+: The answer is several hundred KB, too large to be useful in a chat. Ask Claude to summarise it, or use
+  `catalog` instead.

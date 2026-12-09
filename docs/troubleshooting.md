@@ -1,0 +1,187 @@
+# Troubleshooting
+
+Find the message you got, or the problem you're seeing. Text in grey boxes is exactly what the
+connector says; Claude usually passes it on, sometimes in its own words.
+
+## Connecting
+
+### viva-mcp doesn't appear in my chat
+
+- Check it's switched on for this chat: click **+** in the message box and look under **Connectors**
+  (or **Plugins**).
+- Check it's added: [claude.ai/customize/connectors](https://claude.ai/customize/connectors). On Team
+  and Enterprise, an Owner adds it first, then each member clicks **Connect**
+  ([Getting started](getting-started.md#step-1-add-the-connector)).
+- On Team and Enterprise, your organization may not allow custom connectors. Ask your Owner.
+
+### Adding the connector fails, or Claude can't reach it
+
+The address must be exactly `https://compose.cam.uchc.edu/mcp`. If it's right and still fails, the
+service may be down, or (before launch) not deployed yet ([Status and roadmap](status-and-roadmap.md)).
+
+A brief "service unavailable" error at very busy moments comes from a safety limit in front of the
+connector. Wait a minute and try again.
+
+### The connection check shows `health_error`
+
+The connector is working but couldn't reach compose-api at that moment. Try again in a few minutes; if
+it lasts, report it on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
+
+## Running
+
+### Uploading your own composite
+
+```{code-block} text
+:class: viva-message
+
+uploading your own composite needs a compose-api account (connect with your compose-api token). Without one, run a curated public model: search_biosimulations + run_biosimulations_project, or search_biomodels + run_biomodel.
+```
+
+Running your own composite needs a compose-api account, which you can't connect from Claude yet.
+Nothing was started. Run a published model instead, or see [Your own model](guides/your-own-model.md).
+
+### The run budget
+
+```{code-block} text
+:class: viva-message
+
+this server's simulation budget is used up for now; try again later
+```
+
+The connector's shared run budget is spent for the moment, and nothing was started. It refills at about
+one run a minute ([Limits](reference/limits.md#the-run-budget)).
+
+### Runs switched off
+
+```{code-block} text
+:class: viva-message
+
+simulation runs are switched off on this server for now; browsing still works
+```
+
+The operators have paused runs. Searching and reading results still work. Try again later.
+
+### A composite that's too large or isn't valid JSON
+
+```{code-block} text
+:class: viva-message
+
+`document` is larger than this server accepts (1048576 bytes)
+```
+
+```{code-block} text
+:class: viva-message
+
+`document` is not valid JSON: Expecting value: line 1 column 1 (char 0)
+```
+
+The composite you (or Claude) sent is over {{ document }}, or isn't well-formed JSON. The second message
+ends with where the JSON goes wrong. Ask Claude to check the composite and send it again.
+
+### compose-api rejected the composite
+
+If compose-api finds something wrong with a composite, the message says the request was rejected as
+invalid, followed by compose-api's reasons, one per line starting with `-`: for example a class the
+service doesn't have, or a missing field. Ask Claude to fix those points and send it again. The
+[catalog](guides/your-own-model.md#explore-the-classes-you-can-build-with-works-today) shows which
+classes exist.
+
+### Files on your computer, waiting, or saving to a folder
+
+```{code-block} text
+:class: viva-message
+
+this is a hosted server: it cannot read files from your machine. Pass the composite's JSON text as `document` instead.
+```
+
+```{code-block} text
+:class: viva-message
+
+this is a hosted server: runs are detached. Poll simulation_status(simulation_id), then call fetch_results(simulation_id).
+```
+
+```{code-block} text
+:class: viva-message
+
+this is a hosted server: it cannot write to your machine. Omit `dest_dir`.
+```
+
+```{code-block} text
+:class: viva-message
+
+pass exactly one of `document` (the composite's JSON text) or `document_path`
+```
+
+These are addressed to Claude more than to you. The connector runs on a server, not on your computer,
+so it can't open your files, can't wait for a run to finish inside one request, and can't save results
+into your folders. Claude normally corrects itself and tries again the right way. If it doesn't, say
+*"Send the composite's text instead"* or *"Start the run, then check on it"*.
+
+## Checking on runs and results
+
+### "nothing was found" when asking for results
+
+A message ending like this:
+
+```text
+nothing was found at GET /results/simulation/results/file (HTTP 404)
+```
+
+means the run hasn't finished, so there are no results yet. Check its status first, and ask for results
+once it's `completed` ([Check on a run](guides/check-on-a-run.md#is-it-finished)). The same message
+naming `/simulations/…` (from asking for a run's details) means compose-api has no run with that id:
+check the id.
+
+### A run stays `submitting`
+
+`submitting` usually lasts seconds. At busy times compose-api holds runs started without an account
+until a place on the cluster frees up, and they show `submitting` meanwhile. Ask for the run's
+details: they show its place in the queue. A misspelt id also shows `submitting`. If the details then
+say nothing was found, the id is wrong ([Check on a run](guides/check-on-a-run.md#is-it-finished)).
+
+### A message about signing in again
+
+Cancelling a run without an account gives a message like *"the API rejected this session's credentials
+and this session cannot be renewed; sign in again…"*, mentioning `auth0_domain` settings. You don't
+need to change anything. It means cancelling needs a compose-api account, which you can't connect from
+Claude yet ([Check on a run](guides/check-on-a-run.md#stopping-a-run)).
+
+### Results came back without the numbers
+
+The tables of numbers are usually larger than the {{ inline }} the connector passes into a chat, so
+they're listed without their text (marked *truncated*) and come only as a download link.
+[Read results](guides/read-results.md#getting-the-numbers-into-your-chat) shows how to get them into
+your chat.
+
+### Busy fetching
+
+```{code-block} text
+:class: viva-message
+
+this server is busy fetching other results; try again in a minute
+```
+
+Other downloads are in progress. Wait a minute and ask again.
+
+### Too many requests
+
+```{code-block} text
+:class: viva-message
+
+Rate limit exceeded for anonymous callers; try again shortly
+```
+
+```{code-block} text
+:class: viva-message
+
+Rate limit exceeded for this token; try again shortly
+```
+
+Too many requests in a short time: from everyone without an account together (first message), or
+from one account (second; accounts are {bdg-secondary}`Planned`). Wait a few seconds. If Claude is
+checking a run repeatedly, ask it to check once a minute.
+
+## Still stuck?
+
+Open an issue on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues). Include
+what you asked Claude, the exact message, and the simulation id if there is one.
