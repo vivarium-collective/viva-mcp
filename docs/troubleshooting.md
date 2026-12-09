@@ -158,27 +158,28 @@ address is often blocked for Claude. Ask it to use `read_results_table`.
 
 ### Reading a results table
 
-These come from `read_results_table`, the tool Claude uses to read a table's numbers. Each says what to
+These come from `read_results_table`, the tool Claude uses to read a table's numbers. Most say what to
 ask for instead, and Claude usually corrects itself without you doing anything.
 
 ```{code-block} text
 :class: viva-message
 
-no table named 'report.csv' in run 14377's results; its tables: ['reports/BIOMD0000000012_url/autogen_report_for_task1.csv', 'results.csv']
+no table named 'report.csv' in run 14379's results; its tables: ['reports/BIOMD0000000012_url/autogen_report_for_task1.csv', 'results.csv']
 ```
 
 ```{code-block} text
 :class: viva-message
 
-no column named ['P1'] in 'reports/BIOMD0000000012_url/autogen_report_for_task1.csv'; its columns: ['Time', 'PX', 'PY', 'PZ', 'X', 'Y', 'Z', 'beta', 'alpha0', 'alpha', 'eff', 'n', 'KM', 'tau_mRNA', 'tau_prot', 't_ave', 'kd_mRNA', 'kd_prot', 'k_tl', 'a_tr', 'ps_a', 'ps_0', 'a0_tr', 'cell']
+no column named ['P1'] in 'reports/BIOMD0000000012_url/autogen_report_for_task1.csv'; its columns: ['Time', 'PX', 'PY', 'PZ', 'X', 'Y', 'Z', 'beta', 'alpha0', 'alpha', 'eff', 'n', 'KM', 'tau_mRNA', 'tau_prot', 't_ave', 'kd_mRNA', 'kd_prot', 'k_tl', 'a_tr'] and 4 more
 ```
 
-A table or column name was wrong. The message lists the real ones; ask again with one of them.
+A table or column name was wrong. The message lists the real ones (the first 20 columns, for a wide
+table); ask again with one of them.
 
 ```{code-block} text
 :class: viva-message
 
-these columns don't fit in one answer even as a few rows; ask for fewer `columns`
+'reports/BIOMD0000000012_url/autogen_report_for_task1.csv' has 24 columns, too many to show in one answer; ask for fewer `columns`, such as ['Time', 'PX', 'PY', 'PZ', 'X', 'Y', 'Z', 'beta', 'alpha0', 'alpha', 'eff', 'n', 'KM', 'tau_mRNA', 'tau_prot', 't_ave', 'kd_mRNA', 'kd_prot', 'k_tl', 'a_tr'] and 4 more
 ```
 
 The table has too many changing columns to fit in one answer. Ask for the few quantities you need, for
@@ -187,7 +188,7 @@ example *"just PX, PY and PZ"*.
 ```{code-block} text
 :class: viva-message
 
-run 14377's results have no CSV table; fetch_results lists its files
+run 14379's results have no CSV table; fetch_results lists its files
 ```
 
 ```{code-block} text
@@ -205,6 +206,34 @@ run 14377's results have no CSV table; fetch_results lists its files
 The run produced no table, an empty one, or one too large for the connector to read (over
 {{ dataset_max }}). Ask Claude which files the run produced, and use the download link for the
 whole set.
+
+```{code-block} text
+:class: viva-message
+
+'results.csv' is not UTF-8 text
+```
+
+```{code-block} text
+:class: viva-message
+
+'results.csv' is not a readable CSV table: field larger than field limit (131072)
+```
+
+```{code-block} text
+:class: viva-message
+
+'results.csv' is damaged in the results archive
+```
+
+```{code-block} text
+:class: viva-message
+
+run 14379's results are not a readable archive
+```
+
+The run's files aren't in a form the connector can read. Use the download link to look at them
+yourself, and report the simulation id on the
+[issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
 
 ### Busy fetching
 

@@ -183,9 +183,10 @@ What it does
 : The numbers in one table of a finished run's results, reduced to fit in a single answer, so that
   Claude can plot them, compare runs and summarize them. Columns whose value never changes (such as a
   model's fixed parameters) are listed once with their value instead of on every row. The time column
-  is always kept. If the table is still too large, it keeps every second, third or n-th row, evenly
-  spaced, always including the first and last. It also gives each column's lowest, highest, first
-  and last value, and the times of the lowest and highest, worked out from every row.
+  is always kept; a table without one gets a `row` column numbering its rows. If the table is still
+  too large, it keeps every second, third or n-th row, evenly spaced, always including the first and
+  last. It also gives each column's lowest, highest, first and last value, and the rows and times of
+  the lowest and highest, worked out from every row.
 
 You can give
 : The simulation id; optionally which table (the model's report is the default), which columns, and
@@ -196,7 +197,9 @@ Ask
 
 Good to know
 : Values are exactly as the simulator wrote them, not rounded. Asking for fewer columns gets you more
-  rows, often all of them.
+  rows, often all of them. Blank cells, and values a simulator couldn't compute (shown as `nan` or
+  `inf`), are left out of the lowest and highest and counted separately, and so are rows with the
+  wrong number of cells, so a summary can say how many values it set aside.
 
 ### `list_datasets`
 
