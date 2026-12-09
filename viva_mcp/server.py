@@ -980,6 +980,18 @@ def _install_hosted_middleware(server: FastMCP) -> None:
     )
 
 
+def _configure_hosted_logging() -> None:
+    """INFO logging for this server's own records (tool calls, refusals), without request addresses.
+
+    httpx logs every request it sends at INFO with the full URL, and compose-api URLs carry what a
+    caller asked for: search words and model, project, simulation and dataset ids. A public server
+    keeps those out of its logs, so httpx (and httpcore, below it) log warnings only.
+    """
+    logging.basicConfig(level=logging.INFO)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main() -> None:
     """Entry point.
 
@@ -1027,7 +1039,7 @@ def main() -> None:
         # Served over HTTP, callers are remote: hosted mode unless explicitly turned off.
         os.environ.setdefault("VIVA_MCP_HOSTED", "1")
     if _hosted():
-        logging.basicConfig(level=logging.INFO)
+        _configure_hosted_logging()
         _install_hosted_middleware(mcp)
         if os.getenv("COMPOSE_API_TOKEN"):
             logger.warning(

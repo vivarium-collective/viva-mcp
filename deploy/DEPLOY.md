@@ -115,7 +115,8 @@ off for stdio). Its callers are remote, so:
   anonymous callers together, interval ≤ 1000), which MCP runs share with everyone else.
 - **Watching and stopping.** Every run is tagged `viva-mcp` (`list_simulations` /
   `ComposeSession.simulations(tags=["viva-mcp"])` count them); each tool call is logged with
-  its name and whether the caller had a token (no arguments are logged), and refusals are
+  its name and whether the caller had a token (no arguments are logged, nor the addresses of
+  the server's requests to compose-api, which carry search words and ids), and refusals are
   logged as `rate_limited` / `run_budget_exhausted`. `VIVA_MCP_COMPUTE=off` stops all runs and
   leaves browsing up.
 
@@ -181,8 +182,9 @@ redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.2.0**
-(hosted policy and curated public-model tools).
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.2.1**
+(0.2.0: hosted policy and curated public-model tools; 0.2.1: the `orient` tool, and request
+addresses kept out of hosted logs).
 
 ## Listing it
 

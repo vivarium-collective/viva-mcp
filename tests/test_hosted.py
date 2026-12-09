@@ -494,3 +494,33 @@ def test_main_stdio_installs_no_policy(monkeypatch):
     server.main()
     assert not server._hosted()
     assert not any(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware)
+
+
+# ---- logging: what a caller asked for stays out of the hosted server's logs ----
+
+
+def test_hosted_logging_keeps_request_addresses_out(caplog):
+    """A compose-api request address (search words, ids) is never logged; the server's own records are.
+
+    Uses a real ``httpx.Client`` (the client compose-api-client sends through), so this fails if httpx's
+    INFO request line ("HTTP Request: GET <url>") is let through, as it was under plain ``basicConfig``.
+    """
+    import logging
+
+    import httpx
+
+    levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
+    caplog.set_level(logging.INFO)  # the root level basicConfig(INFO) sets on a real server
+    try:
+        server._configure_hosted_logging()
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"models": []}))
+        with httpx.Client(transport=transport) as http:
+            http.get("https://compose.example/sources/biomodels/search?q=secret-search-words&limit=3")
+        server.logger.info("tool_call tool=%r caller=%s", "search_biomodels", "anonymous")
+    finally:
+        for name, level in levels.items():
+            logging.getLogger(name).setLevel(level)
+
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "secret-search-words" not in logged
+    assert "tool_call tool='search_biomodels'" in logged  # the server's own INFO records still appear
