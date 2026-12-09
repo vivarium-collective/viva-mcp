@@ -484,6 +484,9 @@ def test_main_http_turns_on_hosted_mode_and_installs_policy_once(monkeypatch):
     server.main()
     assert server._hosted()
     assert sum(isinstance(m, server._HostedPolicy) for m in server.mcp.middleware) == 1
+    import logging
+
+    assert logging.getLogger("httpx").level == logging.WARNING  # main() configures hosted logging
 
 
 def test_main_stdio_installs_no_policy(monkeypatch):
@@ -499,28 +502,34 @@ def test_main_stdio_installs_no_policy(monkeypatch):
 # ---- logging: what a caller asked for stays out of the hosted server's logs ----
 
 
-def test_hosted_logging_keeps_request_addresses_out(caplog):
+def test_hosted_logging_keeps_request_addresses_out(monkeypatch):
     """A compose-api request address (search words, ids) is never logged; the server's own records are.
 
-    Uses a real ``httpx.Client`` (the client compose-api-client sends through), so this fails if httpx's
-    INFO request line ("HTTP Request: GET <url>") is let through, as it was under plain ``basicConfig``.
+    Reproduces a production start: the root logger has no handlers until ``_configure_hosted_logging``
+    runs, so its ``basicConfig`` takes effect (under pytest root already has handlers, which would make
+    it a no-op). The request goes through a real ``ComposeSession`` over httpx, so this fails if httpx's
+    INFO line ("HTTP Request: GET <url>") gets through, as it did under plain ``basicConfig(INFO)``, and
+    fails if the configuration stops letting the server's INFO records through.
     """
     import logging
 
     import httpx
+    from compose_api_client.ext import ComposeSession
 
-    levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
-    caplog.set_level(logging.INFO)  # the root level basicConfig(INFO) sets on a real server
-    try:
-        server._configure_hosted_logging()
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"models": []}))
-        with httpx.Client(transport=transport) as http:
-            http.get("https://compose.example/sources/biomodels/search?q=secret-search-words&limit=3")
-        server.logger.info("tool_call tool=%r caller=%s", "search_biomodels", "anonymous")
-    finally:
-        for name, level in levels.items():
-            logging.getLogger(name).setLevel(level)
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    server._configure_hosted_logging()
+    records: list[logging.LogRecord] = []
+    capture = logging.Handler()
+    capture.emit = records.append
+    root.addHandler(capture)
 
-    logged = "\n".join(record.getMessage() for record in caplog.records)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=[]))
+    with ComposeSession(base_url="https://compose.example", transport=transport) as s:
+        s.biomodels_search("secret-search-words", limit=3)
+    server.logger.info("tool_call tool=%r caller=%s", "search_biomodels", "anonymous")
+
+    logged = "\n".join(record.getMessage() for record in records)
     assert "secret-search-words" not in logged
-    assert "tool_call tool='search_biomodels'" in logged  # the server's own INFO records still appear
+    assert "tool_call tool='search_biomodels'" in logged

@@ -123,8 +123,8 @@ in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authen
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
 ships its Kubernetes manifests ([`deploy/kustomize/`](deploy/kustomize)), to be served at
-`https://compose.cam.uchc.edu/mcp`, next to compose-api. 0.2.1 adds `orient` and keeps the
-addresses of compose-api requests (search words, ids) out of hosted logs. Next: per-user sign-in with
+`https://compose.cam.uchc.edu/mcp`, next to compose-api. 0.2.1 adds `orient` and stops hosted
+logs from recording the addresses of compose-api requests, which carry search words and ids. Next: per-user sign-in with
 compose-api accounts ([`deploy/OAUTH.md`](deploy/OAUTH.md)).
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph

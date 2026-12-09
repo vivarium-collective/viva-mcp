@@ -984,8 +984,11 @@ def _configure_hosted_logging() -> None:
     """INFO logging for this server's own records (tool calls, refusals), without request addresses.
 
     httpx logs every request it sends at INFO with the full URL, and compose-api URLs carry what a
-    caller asked for: search words and model, project, simulation and dataset ids. A public server
-    keeps those out of its logs, so httpx (and httpcore, below it) log warnings only.
+    caller asked for: search words in the query string, and model, project, simulation and dataset ids
+    in the path. A public server keeps those out of its logs, so httpx logs warnings only (httpcore
+    logs only at DEBUG; it is set too, in case that changes). A failed tool call is still logged by
+    FastMCP with compose-api-client's error, which names the route that failed, so it can carry an id,
+    never a query string: that is what an operator needs to diagnose the failure.
     """
     logging.basicConfig(level=logging.INFO)
     for name in ("httpx", "httpcore"):

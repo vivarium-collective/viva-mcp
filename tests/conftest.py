@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from viva_mcp import server
@@ -13,3 +15,7 @@ def _isolate_hosted_state(monkeypatch):
     """
     monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
     monkeypatch.setattr(server.mcp, "middleware", list(server.mcp.middleware))
+    # Hosted main() quiets httpx/httpcore; restore their levels so later tests see the defaults.
+    for name in ("httpx", "httpcore"):
+        log = logging.getLogger(name)
+        monkeypatch.setattr(log, "level", log.level)

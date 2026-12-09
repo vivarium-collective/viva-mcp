@@ -116,9 +116,10 @@ off for stdio). Its callers are remote, so:
 - **Watching and stopping.** Every run is tagged `viva-mcp` (`list_simulations` /
   `ComposeSession.simulations(tags=["viva-mcp"])` count them); each tool call is logged with
   its name and whether the caller had a token (no arguments are logged, nor the addresses of
-  the server's requests to compose-api, which carry search words and ids), and refusals are
-  logged as `rate_limited` / `run_budget_exhausted`. `VIVA_MCP_COMPUTE=off` stops all runs and
-  leaves browsing up.
+  the server's requests to compose-api, which carry search words and ids; a failed call's error
+  names the compose-api route that failed, which can include an id), and refusals are logged
+  as `rate_limited` / `run_budget_exhausted`. `VIVA_MCP_COMPUTE=off` stops all runs and leaves
+  browsing up.
 
 | Variable | Default | Meaning |
 |---|---|---|
