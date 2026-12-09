@@ -695,12 +695,6 @@ def read_results_table(
         room = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024) - _json_len(answer) - _json_len({"content": ""})
         head = sent_len(out_header)
         lens = array("L", (sent_len(fields(k, row)) for k, row in enumerate(_data_rows(archive, info, width))))
-        too_wide = ToolError(
-            f"{info.filename!r} has {width} columns, too many to show in one answer; ask for fewer "
-            f"`columns`, such as {_some(header)}"
-        )
-        if room < head + 2 * max(lens):
-            raise too_wide
 
         def picked(step: int) -> list[int]:
             ks = list(range(0, n, step))
@@ -708,8 +702,11 @@ def read_results_table(
 
         step = max(1, -(-(n - 1) // (max_rows - 1))) if max_rows and n > 1 else 1
         while (size := head + sum(lens[k] for k in picked(step))) > room:
-            if len(picked(step)) <= 2:
-                raise too_wide
+            if room <= head or len(picked(step)) <= 2:
+                raise ToolError(
+                    f"{info.filename!r} has {width} columns, too many to show in one answer; ask for fewer "
+                    f"`columns`, such as {_some(header)}"
+                )
             step = max(step + 1, -(-step * size // room))
         wanted = set(picked(step))
 
