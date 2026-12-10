@@ -34,6 +34,7 @@ from typing import Any
 import anyio
 from anyio import to_thread
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
@@ -50,6 +51,8 @@ except Exception:  # pragma: no cover - attrs is a hard dep of the client
 
 from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
 
+from viva_mcp import viz
+
 DEFAULT_URL = "https://compose.cam.uchc.edu"
 
 #: Every submission made through this server carries this tag, so its usage can be counted on
@@ -60,7 +63,9 @@ RUN_TAG = "viva-mcp"
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
 
 #: Tools that download results into this server's memory when hosted: they queue for a slot.
-FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset"})
+#: ``visualize_run`` pulls a run's results archive to build its frame payload, so it queues too
+#: (the demo path downloads nothing but a spare slot is cheap).
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
 CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
@@ -667,6 +672,64 @@ def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
     return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
 
 
+# ---- interactive visualization (MCP Apps prototype): schema-driven flipbook ----
+
+
+@mcp.resource(
+    viz.FLIPBOOK_URI,
+    name="viva-viz flipbook",
+    description="Interactive spatial-field flipbook player (MCP App UI for visualize_run).",
+    app=True,  # marks this a ui:// MCP App resource; mimeType resolves to text/html;profile=mcp-app
+)
+def flipbook_widget() -> str:
+    """The self-contained HTML of the lattice-field flipbook MCP App (no external CDN).
+
+    Linked from ``visualize_run`` via ``_meta.ui.resourceUri``; the host renders it as a
+    sandboxed iframe and passes the tool result in for the player to animate.
+    """
+    return viz.flipbook_html()
+
+
+@mcp.tool(
+    app=AppConfig(
+        resource_uri=viz.FLIPBOOK_URI,
+        visibility=["app", "model"],
+        # Everything is inlined into the widget, so no external origins are needed.
+        csp=ResourceCSP(connect_domains=[], resource_domains=[]),
+    )
+)
+def visualize_run(
+    simulation_id: int | None = None,
+    demo: bool = False,
+    field: str | None = None,
+    max_frames: int = 24,
+) -> dict:
+    """Render a run's 2D lattice-field output as an interactive flipbook (spatial-field movie).
+
+    Returns a compact, self-describing frame payload that the ``viva-viz flipbook`` MCP App
+    (a sandboxed iframe in the conversation) plays with play/pause/scrub. The renderer is chosen
+    **from the composite's typed ports** (schema-driven): a 2D lattice-field port selects the
+    flipbook; other port shapes fall back to a (not-yet-built) timeseries view — so the same tool
+    generalizes across spatial models (viva-cpm, reaction-diffusion, vivarium-tyssue).
+
+    Pass ``simulation_id`` to visualize a finished run's field timeseries (poll ``simulation_status``
+    first). Pass ``demo=True`` for a clearly-labeled SYNTHETIC lattice-field movie that proves the
+    player without a run. ``field`` picks a named field; ``max_frames`` caps frames (evenly sampled).
+    """
+    if demo:
+        return viz.demo_payload()
+    if simulation_id is None:
+        raise ToolError(
+            "pass a `simulation_id` (a finished spatial-field run) to visualize, or `demo=True` for a "
+            "labeled synthetic lattice-field preview of the player."
+        )
+    with _session() as s:
+        blob = s.results(simulation_id)
+    return viz.payload_from_results_archive(
+        blob, simulation_id=simulation_id, field=field, max_frames=max_frames
+    )
+
+
 #: Every tool this server registers, in call order. ``orient`` reads it (at call time) to build its
 #: ``tools`` map from each function's own docstring. ``@mcp.tool`` leaves the wrapped function a
 #: plain callable with its ``__name__`` / ``__doc__`` intact, so this stays in step with what is
@@ -693,6 +756,7 @@ _TOOLS = (
     run_biosimulations_project,
     search_biomodels,
     run_biomodel,
+    visualize_run,
 )
 
 
