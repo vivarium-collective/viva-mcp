@@ -222,3 +222,18 @@ def test_flipbook_html_is_self_contained_no_external_cdn():
     assert "importmap" not in html          # no ES-module CDN import map (the three.js viewer used one)
     assert "src=" not in html               # no external <script src=> / <img src=>
     assert ' href=' not in html             # no external stylesheet/link
+
+
+def test_flipbook_does_the_mcp_apps_initialize_handshake():
+    # MCP Apps spec (io.modelcontextprotocol/ui): the View must send a
+    # ui/initialize request, await the response, then send
+    # ui/notifications/initialized. The host sends NOTHING (incl. the tool
+    # result) until it gets `initialized`, so the widget must drive this —
+    # a `ui/ready`-only widget (the old MCP-UI pattern) never renders once hosted.
+    html = viz.flipbook_html()
+    assert '"ui/initialize"' in html                      # opens the handshake
+    assert "appCapabilities" in html                      # spec-required field on ui/initialize
+    assert '"ui/notifications/initialized"' in html       # completes it on the host response
+    assert '"ui/notifications/tool-result"' in html       # consumes the result the host then sends
+    # The obsolete MCP-UI readiness signal must not be the handshake.
+    assert "ui/ready" not in html
