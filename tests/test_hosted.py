@@ -19,7 +19,7 @@ import time
 
 import anyio
 from compose_api_client.ext import AuthError, NetworkError, NotFound, UncertainOutcomeError
-from fastmcp.utilities.tests import asgi_client
+from fastmcp.utilities.tests import asgi_client, asgi_server
 
 from viva_mcp import server
 
@@ -237,6 +237,80 @@ async def test_bearer_header_uploads_content_as_that_user():
     [(_, name, text, kw)] = _calls("submit")
     assert (name, text, kw["tags"]) == ("composite.pbg", DOC, ("viva-mcp",))
     assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+# --- without sign-in (VIVA_MCP_AUTH=none): only one well-formed bearer token is taken ----------
+
+#: Authorization values that are not one well-formed bearer token: another kind of credential, a bare
+#: token, two tokens, and a token over the length cap.
+BAD_AUTHORIZATION = ["Basic dXNlcjpwYXNz", "raw-token", "Bearer a b", "Bearer " + "a" * (server.MAX_BEARER_LENGTH + 1)]
+
+
+def _without_sign_in():
+    """The HTTP app as ``main`` serves it with ``VIVA_MCP_AUTH=none``."""
+    return asgi_server(server.mcp, middleware=server._http_middleware("none"))
+
+
+@pytest.mark.parametrize("header", BAD_AUTHORIZATION)
+async def test_without_sign_in_a_malformed_authorization_header_is_refused(header):
+    """Falsifies: without sign-in, an Authorization header that is not one well-formed bearer token
+    is quietly dropped (the caller then acts anonymously, whose runs are public) or reaches compose-api."""
+    async with _without_sign_in() as app:
+        async with app.http_client() as http:
+            r = await http.post("/mcp", headers={"Authorization": header}, json={})
+        assert r.status_code == 400
+        assert r.headers["www-authenticate"] == 'Bearer error="invalid_request"'
+        assert r.json() == {"error": "invalid_request", "error_description": server.BEARER_REFUSAL}
+        with pytest.raises(Exception, match="Server returned an error response"):  # the MCP client's words for it
+            async with app.client(headers={"Authorization": header}) as c:
+                await c.call_tool("whoami", {})
+    assert _Compose.sessions == []
+
+
+@pytest.mark.parametrize("raw", [b"Bearer abc\xa0", b"\x85Bearer abc", b"Bearer\tabc"])
+async def test_without_sign_in_bytes_a_real_server_passes_through_are_refused(raw):
+    """Falsifies: a header the HTTP server hands on byte for byte (h11 keeps latin-1 bytes such as NBSP,
+    and a tab) is trimmed into a token and sent on. Driven at the ASGI layer, because an HTTP client
+    won't send these bytes."""
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    async def app(scope, receive, send):  # what the check lets through reaches here
+        sent.append({"type": "passed"})
+
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": [(b"authorization", raw)]}
+    await server._BearerOnly(app)(scope, receive, send)
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 400
+
+
+async def test_without_sign_in_two_authorization_headers_are_refused():
+    """Falsifies: with two Authorization headers, one of them is picked silently."""
+    async with _without_sign_in() as app:
+        async with app.http_client() as http:
+            r = await http.post("/mcp", headers=[("Authorization", "Bearer a"), ("Authorization", "Bearer b")], json={})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize("header", ["Bearer user-token", "bearer user-token"])
+async def test_without_sign_in_a_bearer_token_still_reaches_compose_api(header):
+    """The positive control for the refusals above: the check lets a good token (any scheme case) through."""
+    async with _without_sign_in() as app:
+        async with app.client(headers={"Authorization": header}) as c:
+            res = (await c.call_tool("run_simulation", {"document": DOC})).data
+    assert res["simulation_id"] == 7
+    assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+async def test_without_sign_in_no_header_is_still_anonymous():
+    async with _without_sign_in() as app:
+        async with app.client() as c:
+            me = (await c.call_tool("whoami", {})).structured_content
+    assert me["token_source"] == "anonymous"
 
 
 async def test_document_must_be_json():
@@ -460,6 +534,19 @@ def test_main_warns_when_a_server_token_is_set_in_hosted_mode(monkeypatch, caplo
     caplog.set_level("WARNING", logger="viva_mcp")
     server.main()
     assert any("COMPOSE_API_TOKEN is set on a hosted server" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("transport, warned", [("http", True), ("stdio", False)])
+def test_main_warns_when_callers_do_not_sign_in(monkeypatch, caplog, transport, warned):
+    """Falsifies: a server reachable over HTTP without sign-in starts silently, though anyone who can
+    reach it may call it and callers' tokens are sent on to compose-api."""
+    monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
+    monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", transport])
+    caplog.set_level("WARNING", logger="viva_mcp")
+    server.main()
+    assert any("VIVA_MCP_AUTH=none" in r.getMessage() for r in caplog.records) is warned
 
 
 async def test_run_budget_is_global_and_not_drained_by_refused_uploads(monkeypatch):

@@ -313,7 +313,9 @@ def test_main_http_transport_from_flags(monkeypatch):
         ["viva-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "9000", "--path", "/x"],
     )
     server.main()
+    middleware = calls["kw"].pop("middleware")
     assert calls["kw"] == {"transport": "http", "host": "0.0.0.0", "port": 9000, "path": "/x"}
+    assert [m.cls for m in middleware] == [server._BearerOnly]  # no sign-in: the header check is on
 
 
 def test_main_http_transport_from_env(monkeypatch):
@@ -350,9 +352,26 @@ def test_token_from_request_strips_bearer(monkeypatch):
     assert server._token_from_request() == "abc.def"
 
 
-def test_token_from_request_accepts_raw_token(monkeypatch):
-    _patch_headers(monkeypatch, {"authorization": "rawtoken123"})
-    assert server._token_from_request() == "rawtoken123"
+@pytest.mark.parametrize("header", [
+    "rawtoken123",  # no scheme
+    "Basic dXNlcjpwYXNz",  # another kind of credential
+    "Bearer",  # no token
+    "Bearer a b",  # two tokens
+    "Bearer abc,def",  # a character a bearer token can't hold
+    "Bearer " + "a" * (server.MAX_BEARER_LENGTH + 1),  # too long
+    "Bearer abc\xa0",  # whitespace that isn't HTTP's (a server passes latin-1 bytes through)
+    "\x85Bearer abc",
+])
+def test_token_from_request_takes_only_a_bearer_token(monkeypatch, header):
+    """Falsifies: something other than one well-formed bearer token is sent on to compose-api."""
+    _patch_headers(monkeypatch, {"authorization": header})
+    assert server._token_from_request() is None
+
+
+def test_bearer_scheme_is_case_insensitive_and_any_length_up_to_the_cap(monkeypatch):
+    longest = "a" * server.MAX_BEARER_LENGTH
+    _patch_headers(monkeypatch, {"authorization": f"bearer  {longest}"})
+    assert server._token_from_request() == longest
 
 
 def _record_session_token(monkeypatch):

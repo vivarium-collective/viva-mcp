@@ -162,7 +162,7 @@ Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
 |---|---|---|
 | `COMPOSE_API_URL` | `https://compose.cam.uchc.edu` | compose-api base URL (point at a local instance for dev) |
 | `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** — anonymous runs are public. Ignored for a request that carries its own `Authorization` header; refused with sign-in. |
-| `VIVA_MCP_AUTH` | *(required over HTTP)* | `auth0` (callers sign in, [`deploy/OAUTH.md`](deploy/OAUTH.md)) or `none`. |
+| `VIVA_MCP_AUTH` | *(required over HTTP)* | `auth0` (callers sign in, [`deploy/OAUTH.md`](deploy/OAUTH.md)) or `none` (private deployments; a caller's `Authorization: Bearer <token>` is sent on as is, anything else is refused with 400). |
 
 Token precedence per call: with sign-in, the signed-in caller's; otherwise a client's `Authorization: Bearer <token>` on the incoming HTTP request, else `COMPOSE_API_TOKEN` from the environment (stdio / local), else anonymous (public runs). To run as yourself locally, obtain a token via the compose-api CLI (`compose-api auth login`, then an automation token) and set `COMPOSE_API_TOKEN`. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
 

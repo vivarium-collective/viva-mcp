@@ -25,6 +25,7 @@ import math
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -55,6 +56,8 @@ except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
 from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
+from starlette.middleware import Middleware as HTTPMiddleware
+from starlette.responses import JSONResponse
 
 from viva_mcp import viz
 
@@ -155,12 +158,59 @@ def _token_from_request() -> str | None:
         headers = get_http_headers(include={"authorization"})
     except Exception:
         return None
-    auth = (headers.get("authorization") or "").strip()
-    if not auth:
-        return None
-    if auth[:7].lower() == "bearer ":
-        auth = auth[7:].strip()
-    return auth or None
+    auth = headers.get("authorization")
+    return _bearer_token(auth) if auth else None
+
+
+#: A bearer credential as RFC 6750 defines it: the scheme (any case), then a b64token.
+_BEARER = re.compile(r"bearer +([A-Za-z0-9._~+/-]+=*)", re.IGNORECASE)
+#: The longest token taken. Auth0 access tokens run to a few kilobytes even with many claims.
+MAX_BEARER_LENGTH = 8192
+
+
+def _bearer_token(value: str) -> str | None:
+    """The token in an ``Authorization`` header value, or ``None`` unless it is a well-formed bearer
+    credential no longer than ``MAX_BEARER_LENGTH``. Anything else (``Basic``, a bare token, spaces
+    inside, other characters) is never sent on to compose-api."""
+    match = _BEARER.fullmatch(value.strip(" \t"))  # HTTP's own whitespace only: str.strip() takes NBSP too
+    return match.group(1) if match and len(match.group(1)) <= MAX_BEARER_LENGTH else None
+
+
+class _BearerOnly:
+    """Refuses an HTTP request whose ``Authorization`` header is not one well-formed bearer token.
+
+    For ``VIVA_MCP_AUTH=none``, where the caller's token is sent on to compose-api. Without this, a
+    malformed header would quietly make the caller anonymous (whose runs are public), and a credential
+    of another kind, such as ``Basic``, would reach compose-api. The answer is RFC 6750's
+    ``invalid_request`` (400), not 401, which would send an MCP client off to sign in.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+            if values and (len(values) > 1 or _bearer_token(values[0].decode("latin-1")) is None):
+                response = JSONResponse(
+                    {"error": "invalid_request", "error_description": BEARER_REFUSAL},
+                    status_code=400,
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_request"'},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+BEARER_REFUSAL = (
+    f"The Authorization header must be one 'Bearer <token>' of at most {MAX_BEARER_LENGTH} characters; "
+    "viva-mcp refuses anything else rather than call compose-api without the account you meant."
+)
+
+
+def _http_middleware(auth: str) -> list[HTTPMiddleware]:
+    """HTTP middleware for ``main``'s server: without sign-in, the bearer header check."""
+    return [HTTPMiddleware(_BearerOnly)] if auth == "none" else []
 
 
 def _signed_in() -> bool:
@@ -1488,7 +1538,14 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run()
     else:
-        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path)
+        if auth == "none":
+            logger.warning(
+                "VIVA_MCP_AUTH=none: callers do not sign in. Anyone who can reach this server can call it, "
+                "and a caller's bearer token is sent on to compose-api as is. Use it only on a private "
+                "deployment (DEPLOY.md)."
+            )
+        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path,
+                middleware=_http_middleware(auth))
 
 
 if __name__ == "__main__":

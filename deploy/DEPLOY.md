@@ -162,8 +162,11 @@ would each get their own budget.
 
 ## Auth tiers — how hosted runs are attributed
 
-Tiers 1 and 2 run with `VIVA_MCP_AUTH=none`; tier 3 is `VIVA_MCP_AUTH=auth0`. Token resolution is
-**per request first**:
+Tiers 1 and 2 run with `VIVA_MCP_AUTH=none`; tier 3 is `VIVA_MCP_AUTH=auth0`. With `none` the
+server logs a warning at startup, and a request's `Authorization` header must be exactly one
+`Bearer <token>` (RFC 6750, within `MAX_BEARER_LENGTH`): anything else, such as `Basic`, a bare token
+or two headers, is refused with HTTP 400 `invalid_request` rather than run anonymously or sent on to
+compose-api. Token resolution is **per request first**:
 
 1. **Anonymous (default).** No token anywhere → compose-api runs anonymously
    (public). Zero onboarding; all runs public and share the anonymous quota. On a

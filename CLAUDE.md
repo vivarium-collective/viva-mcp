@@ -16,7 +16,7 @@ VIVA_MCP_AUTH=none uv run viva-mcp --transport http --port 8000   # streamable-H
 docker build -t viva-mcp . && docker run -p 127.0.0.1:8000:8000 -e VIVA_MCP_AUTH=none viva-mcp   # hosted container (HTTP; refuses to start without VIVA_MCP_AUTH)
 ```
 
-`uv run` writes a `uv.lock`, but none is tracked and CI doesn't use one. Don't commit it unless you mean to start tracking it. The repo has no linter or formatter configured.
+`uv.lock` is tracked (since #18); relock with `uv lock` when `pyproject.toml` changes, version bumps included. CI runs `uv run`, not `--locked`. The repo has no linter or formatter configured.
 
 ## Architecture
 
@@ -24,7 +24,7 @@ All server code is in `viva_mcp/server.py`. Tools share one pattern: `with _sess
 
 - **`_session()`** builds a `compose_api_client.ext.ComposeSession` for each call. Token precedence: `_caller_token()` → `COMPOSE_API_TOKEN` env (stdio / single identity) → anonymous (runs are **public**). `COMPOSE_API_URL` sets the base URL.
 - **Sign-in** (`VIVA_MCP_AUTH=auth0`, `deploy/OAUTH.md`): `main()` calls `_install_sign_in`, which sets `mcp.auth` to FastMCP's `Auth0Provider` (an OAuth proxy, built by `_auth0_from_env`) and adds `AuthMiddleware(require_roles(...))` on compose-api's `ROLES_CLAIM`. `_signed_in()` is `mcp.auth is not None`. Signed in, `_caller_token()` is `get_access_token().token`: the upstream Auth0 token the proxy keeps for the caller, never the request's Authorization header (that holds the proxy's own token, and forwarding it would be token passthrough). Rate-limit keys use the token's `sub`. Over HTTP `main()` refuses to start unless `VIVA_MCP_AUTH` is `auth0` or `none`; `auth0` with `COMPOSE_API_TOKEN` is refused too.
-- **`_token_from_request()`** (`VIVA_MCP_AUTH=none` only) reads the header through `fastmcp.server.dependencies.get_http_headers(include={"authorization"})`. FastMCP strips `authorization` by default, so the explicit `include` is required. The `Bearer ` prefix is optional, and under stdio the function returns `None`.
+- **`_token_from_request()`** (`VIVA_MCP_AUTH=none` only) reads the header through `fastmcp.server.dependencies.get_http_headers(include={"authorization"})`. FastMCP strips `authorization` by default, so the explicit `include` is required. It takes only one well-formed RFC 6750 bearer token of at most `MAX_BEARER_LENGTH` characters (`_bearer_token`), and under stdio it returns `None`. Over HTTP, `main()` passes `_http_middleware("none")` to `mcp.run`: `_BearerOnly`, an ASGI check that answers 400 `invalid_request` to any other Authorization value (another scheme, a bare token, two headers), so a malformed header never quietly becomes anonymous. `main()` also warns at startup that callers do not sign in.
 - **`_jsonable()`** converts client return values (objects with `to_dict()`, attrs classes, enums, datetimes, bytes) into JSON-able data, falling back to `str` for anything it doesn't recognize.
 - **`_id_of()`** pulls the run id from a submit result. compose-api's `SimulationExperiment` stores it as `simulation_database_id`, not `simulation_id`; a regression test guards this.
 - **`_CallerFacingErrors`** (middleware, both transports) appends compose-api's own reasons to a tool error from a 400/422: its string `detail`, or an invalid document's `message` and first 5 `violations`, escaped. The client keeps response text out of `str(error)`, so without it a caller sees only "rejected as invalid (HTTP 400)". The rule mirrors the client CLI's `_validation_lines`, which viva-mcp can't import (the CLI is an optional extra). It also swaps the `COMPOSE_API_URL` the server uses (in-cluster when hosted) for the public one (`_public_text`).
@@ -59,8 +59,8 @@ Before you trust a change that touches the compose-api contract or the auth path
 
 ## Deployment docs (`deploy/`)
 
-- `DEPLOY.md`: the hosted HTTP container, the reverse proxy / TLS setup, and the three auth tiers: (1) anonymous, (2) a shared static token (env var or a static header), (3) per-user OAuth. Per-request header passthrough is the mechanism that serves tiers 2 and 3.
+- `DEPLOY.md`: the hosted HTTP container, the reverse proxy / TLS setup, and the three auth tiers: (1) anonymous, (2) a shared static token (env var or a static header), (3) sign-in (`VIVA_MCP_AUTH=auth0`). Without sign-in, a caller's bearer header is sent on to compose-api (tiers 1–2, private deployments only); with sign-in it never is.
 - `docker-compose.viva-mcp.yml`: a drop-in service for an existing compose-api stack.
-- `OAUTH.md`: the planned per-user OAuth (tier 3). viva-mcp acts only as the OAuth *resource server*; compose-api's Auth0 tenant is the authorization server. Not built yet.
+- `OAUTH.md`: sign-in (tier 3, built in 0.4.0). viva-mcp is an OAuth proxy (FastMCP's `Auth0Provider`): the authorization server its MCP clients see, and a confidential client of compose-api's Auth0 tenant. It keeps each caller's Auth0 token and never forwards the caller's own (no token passthrough). It also lists what Novrus and IT must set up.
 - `DIRECTORY.md`: the listing copy for the claude.ai connector directory submission.
 - `kustomize/vxrails/`: the production manifests (namespace, one-replica Deployment, Service, an Ingress for viva-mcp's own host, `mcp.compose.cam.uchc.edu`, and a volume claim for the sign-in state), deployed by Flux from `virtualcell/vcell-fluxcd`, pinned to one commit of this repo. Validate with `kubectl kustomize` + kubeconform.
