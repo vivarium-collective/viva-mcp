@@ -129,6 +129,7 @@ async def test_all_expected_tools_registered():
         "run_simulation",
         "simulation_status",
         "fetch_results",
+        "read_results_table",
         "list_simulations",
         "cancel_simulation",
         # P2
@@ -148,6 +149,15 @@ async def test_all_expected_tools_registered():
         # interactive visualization (MCP Apps)
         "visualize_run",
     } <= names
+
+
+async def test_every_tool_says_whether_it_changes_anything():
+    """Falsifies: a tool reaches clients without annotations, so they can't tell a read from a run
+    (one merge already left ``read_results_table`` without them)."""
+    async with Client(server.mcp) as c:
+        tools = await c.list_tools()
+    missing = [t.name for t in tools if t.annotations is None or t.annotations.readOnlyHint is None]
+    assert missing == []
 
 
 @pytest.mark.asyncio
@@ -170,9 +180,18 @@ async def test_orient_tool_returns_playbook_and_honest_tool_map():
     assert not any(k in tools for k in ("list_studies", "run_study", "discovery_next"))
 
 
+@pytest.mark.asyncio
+async def test_tools_tuple_is_exactly_the_registered_tools():
+    """Falsifies: a registered tool is missing from ``_TOOLS``, so ``orient`` never tells the caller
+    it exists (read_results_table was, before review), or ``_TOOLS`` names a tool that isn't served."""
+    async with Client(server.mcp) as c:
+        registered = {t.name for t in await c.list_tools()}
+    assert {fn.__name__ for fn in server._TOOLS} == registered
+
+
 def test_instructions_mention_core_flow_and_token():
     text = server.INSTRUCTIONS
-    for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results",
+    for phrase in ("compose-api", "run_simulation", "simulation_status", "fetch_results", "read_results_table",
                    "COMPOSE_API_TOKEN", "viva-local"):
         assert phrase in text, phrase
 

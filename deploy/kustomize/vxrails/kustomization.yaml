@@ -11,7 +11,7 @@ namespace: viva-mcp
 
 images:
   - name: ghcr.io/vivarium-collective/viva-mcp
-    newTag: 0.2.0
+    newTag: 0.3.0
 
 resources:
   - namespace.yaml

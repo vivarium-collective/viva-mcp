@@ -19,7 +19,9 @@ import datetime as _dt
 import enum
 import contextvars
 import hashlib
+import csv
 import io
+import math
 import json
 import logging
 import os
@@ -27,14 +29,16 @@ import tempfile
 import threading
 import time
 import zipfile
+from array import array
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
 from anyio import to_thread
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
+from pydantic import Field
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
@@ -65,7 +69,7 @@ COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_
 #: Tools that download results into this server's memory when hosted: they queue for a slot.
 #: ``visualize_run`` pulls a run's results archive to build its frame payload, so it queues too
 #: (the demo path downloads nothing but a spare slot is cheap).
-FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "visualize_run"})
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
 CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
@@ -98,7 +102,9 @@ list_steps / list_processes / list_simulators show which process and step classe
 use.
 
 Runs are detached: a run_* call returns a simulation id; poll simulation_status(id) until terminal, \
-then fetch_results(id). Inspect a run with simulation_detail / simulation_events / simulation_trace, \
+then fetch_results(id). To read, chart or summarize a results table's numbers, use \
+read_results_table(id): it returns the table reduced to fit (constant columns set aside, rows evenly \
+thinned) plus each column's range, computed on every row. Inspect a run with simulation_detail / simulation_events / simulation_trace, \
 and its advertised data files with list_datasets / fetch_dataset. whoami confirms the connector can \
 reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
 
@@ -446,21 +452,26 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
 
     On a hosted server: lists every file in the results archive and returns text inline, smallest
     first, up to a size budget; call again with ``files`` (names from that list) to read particular
-    files, e.g. a ``reports/...csv``. ``download_url`` is the whole archive. ``dest_dir`` is not
-    accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default)
-    and returns its path and size.
+    files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
+    ``read_results_table``. ``download_url`` is the whole archive. ``dest_dir`` is not accepted
+    there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
+    its path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
         with _session() as s:
             blob = s.results(simulation_id)
-        return {
+        listed = _inline_files(blob, files)
+        out = {
             "simulation_id": simulation_id,
             "bytes": len(blob),
-            "files": _inline_files(blob, files),
+            "files": listed,
             "download_url": f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}",
         }
+        if any(f.get("truncated") and f["name"].lower().endswith(".csv") for f in listed):
+            out["hint"] = "read_results_table(simulation_id, file=...) returns a truncated table's numbers"
+        return out
     out_dir = Path(dest_dir).expanduser() if dest_dir else Path(tempfile.mkdtemp(prefix="viva-mcp-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     with _session() as s:
@@ -471,6 +482,248 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
         "path": str(p),
         "bytes": p.stat().st_size if p.exists() else None,
     }
+
+
+def _results_tables(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """The CSV tables in a results archive, in the order ``read_results_table`` picks its default:
+    SED-ML reports (under ``reports/``), then ``results.csv``, then any other, each group by name."""
+    tables = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(".csv")]
+    rank = lambda i: 0 if i.filename.startswith("reports/") else 1 if i.filename == "results.csv" else 2  # noqa: E731
+    return sorted(tables, key=lambda i: (rank(i), i.filename))
+
+
+def _unique(names: list[str]) -> list[str]:
+    """Column names made unique: a repeated name becomes ``name#2``, ``name#3``... so no column hides another."""
+    seen: dict[str, int] = {}
+    out = []
+    for name in names:
+        seen[name] = seen.get(name, 0) + 1
+        out.append(name if seen[name] == 1 else f"{name}#{seen[name]}")
+    return out
+
+
+def _some(names: list[str], limit: int = 20) -> str:
+    return str(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+class _Column:
+    """One column's running summary, built in a single pass: memory per column, not per row."""
+
+    __slots__ = ("first", "varies", "numeric", "lo", "hi", "lo_row", "hi_row", "lo_t", "hi_t",
+                 "first_num", "last_num", "left_out")
+
+    def __init__(self, first: str) -> None:
+        self.first, self.varies, self.numeric = first, False, True
+        self.lo = self.hi = self.first_num = self.last_num = None
+        self.lo_row = self.hi_row = -1
+        self.lo_t = self.hi_t = None
+        self.left_out = 0
+
+    def add(self, value: str, row: int, time_value: str | None) -> None:
+        if value != self.first:
+            self.varies = True
+        if not self.numeric:
+            return
+        if not value.strip():
+            self.left_out += 1
+            return
+        try:
+            x = float(value)
+        except ValueError:
+            self.numeric = False
+            return
+        if not math.isfinite(x):
+            self.left_out += 1
+            return
+        if self.first_num is None:
+            self.first_num = x
+        self.last_num = x
+        if self.lo is None or x < self.lo:
+            self.lo, self.lo_row, self.lo_t = x, row, time_value
+        if self.hi is None or x > self.hi:
+            self.hi, self.hi_row, self.hi_t = x, row, time_value
+
+    def stats(self) -> dict[str, Any] | None:
+        if not self.numeric:
+            return None
+        out: dict[str, Any] = {}
+        if self.lo is not None:
+            out = {"min": self.lo, "max": self.hi, "first": self.first_num, "last": self.last_num,
+                   "min_row": self.lo_row, "max_row": self.hi_row}
+            for key, t in (("min_at", self.lo_t), ("max_at", self.hi_t)):
+                try:
+                    at = float(t)  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(at):
+                    out[key] = at
+        if self.left_out:
+            out["left_out"] = self.left_out
+        return out or None
+
+
+def _table_rows(archive: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """The table's non-empty rows, streamed from the archive and decoded strictly as UTF-8."""
+    try:
+        with archive.open(info) as raw, io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as text:
+            for row in csv.reader(text):
+                if row:
+                    yield row
+    except UnicodeDecodeError:
+        raise ToolError(f"{info.filename!r} is not UTF-8 text") from None
+    except csv.Error as e:
+        raise ToolError(f"{info.filename!r} is not a readable CSV table: {e}") from None
+    except zipfile.BadZipFile:
+        raise ToolError(f"{info.filename!r} is damaged in the results archive") from None
+
+
+def _data_rows(archive: zipfile.ZipFile, info: zipfile.ZipInfo, width: int):
+    """The table's well-formed data rows (header skipped, rows of the wrong width left out), in order."""
+    rows = _table_rows(archive, info)
+    next(rows, None)
+    return (row for row in rows if len(row) == width)
+
+
+def _json_len(value: Any) -> int:
+    return len(json.dumps(value, default=str).encode("utf-8"))
+
+
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
+def read_results_table(
+    simulation_id: int,
+    file: str | None = None,
+    columns: list[str] | None = None,
+    max_rows: Annotated[int, Field(ge=2)] | None = None,
+) -> dict:
+    """Return the numbers in one CSV table of a finished run's results, reduced to fit one answer.
+
+    Use it to plot, compare or summarize results; ``fetch_results`` only lists a large table.
+    ``file`` is one of ``tables`` (default: the first SED-ML report under ``reports/``, else
+    ``results.csv``). A repeated column name is made unique as ``name#2``. A column named ``time``
+    (any case) is always kept; a table without one gets a ``row`` column (each row's 0-based index)
+    so thinned rows keep their place. Columns whose value never changes are listed once in
+    ``constants`` instead, unless named in ``columns``; ``columns`` (the table's full header) is
+    returned only when you didn't name any. Rows are thinned evenly (every ``every_nth`` row from the
+    first, plus the last) until the whole answer fits the inline size budget, or to at most
+    ``max_rows``. ``stats`` gives each numeric column's min, max, first and last value, the rows of
+    its min and max (``min_row``/``max_row``) and, with a time column, their times
+    (``min_at``/``max_at``), all computed on every row; blank, NaN and infinite values are left out
+    and counted in ``left_out``. ``rows_skipped`` counts rows whose field count differs from the
+    header's. Values are the table's own text, unrounded. A table too wide to fit asks you to name
+    fewer ``columns``.
+    """
+    with _session() as s:
+        blob = s.results(simulation_id)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile:
+        raise ToolError(f"run {simulation_id}'s results are not a readable archive") from None
+    with archive:
+        tables = _results_tables(archive)
+        if not tables:
+            raise ToolError(f"run {simulation_id}'s results have no CSV table; fetch_results lists its files")
+        names = [t.filename for t in tables]
+        info = tables[0] if file is None else next((t for t in tables if t.filename == file), None)
+        if info is None:
+            raise ToolError(f"no table named {file!r} in run {simulation_id}'s results; its tables: {names}")
+        if info.file_size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
+            raise ToolError(
+                f"{info.filename!r} is too large for this server to read ({info.file_size} bytes); "
+                "use the download link from fetch_results"
+            )
+
+        # Pass 1: the header, and each column's running summary over every well-formed row.
+        rows = _table_rows(archive, info)
+        first = next(rows, None)
+        if first is None:
+            raise ToolError(f"{info.filename!r} has no rows of data")
+        header, width = _unique(first), len(first)
+        time_i = next((i for i, h in enumerate(header) if h.strip().lower() == "time"), None)
+        summary: list[_Column] = []
+        n = skipped = 0
+        for row in rows:
+            if len(row) != width:
+                skipped += 1
+                continue
+            if not summary:
+                summary = [_Column(v) for v in row]
+            t = row[time_i] if time_i is not None else None
+            for col, value in zip(summary, row):
+                col.add(value, n, t)
+            n += 1
+        if not n:
+            raise ToolError(f"{info.filename!r} has no rows of data")
+
+        by_name = {h: i for i, h in enumerate(header)}
+        unknown = [c for c in (columns or []) if c not in by_name]
+        if unknown:
+            raise ToolError(f"no column named {unknown} in {info.filename!r}; its columns: {_some(header)}")
+        if columns:
+            keep, constants = [by_name[c] for c in dict.fromkeys(columns)], {}
+        else:
+            constants = {
+                header[i]: col.first for i, col in enumerate(summary) if n > 1 and i != time_i and not col.varies
+            }
+            if len(constants) == width:
+                constants = {}
+            keep = [i for i in range(width) if header[i] not in constants]
+        if time_i is not None and time_i not in keep:
+            keep.insert(0, time_i)
+        index_col = None if time_i is not None else ("row" if "row" not in by_name else "_row")
+        out_header = ([index_col] if index_col else []) + [header[i] for i in keep]
+        stats = {header[i]: st for i in keep if i != time_i and (st := summary[i].stats()) is not None}
+
+        answer: dict[str, Any] = {
+            "simulation_id": simulation_id,
+            "file": info.filename,
+            "tables": [{"name": t.filename, "bytes": t.file_size} for t in tables],
+        }
+        if not columns:
+            answer["columns"] = header
+        answer.update({"constants": constants, "rows_total": n, "rows_skipped": skipped,
+                       "rows_returned": n, "every_nth": n, "stats": stats})
+
+        def fields(k: int, row: list[str]) -> list[str]:
+            return ([str(k)] if index_col else []) + [row[i] for i in keep]
+
+        # Pass 2: each row's size as it will be sent (JSON-escaped CSV line), so the thinning can be
+        # chosen to fit the whole answer, not only the table, under the budget.
+        line = io.StringIO()
+        line_writer = csv.writer(line, lineterminator="\n")
+
+        def sent_len(cells: list[str]) -> int:
+            line.seek(0)
+            line.truncate()
+            line_writer.writerow(cells)
+            return _json_len(line.getvalue()) - 2
+
+        room = _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024) - _json_len(answer) - _json_len({"content": ""})
+        head = sent_len(out_header)
+        lens = array("L", (sent_len(fields(k, row)) for k, row in enumerate(_data_rows(archive, info, width))))
+
+        def picked(step: int) -> list[int]:
+            ks = list(range(0, n, step))
+            return ks if ks[-1] == n - 1 else ks + [n - 1]
+
+        step = max(1, -(-(n - 1) // (max_rows - 1))) if max_rows and n > 1 else 1
+        while (size := head + sum(lens[k] for k in picked(step))) > room:
+            if room <= head or len(picked(step)) <= 2:
+                raise ToolError(
+                    f"{info.filename!r} has {width} columns, too many to show in one answer; ask for fewer "
+                    f"`columns`, such as {_some(header)}"
+                )
+            step = max(step + 1, -(-step * size // room))
+        wanted = set(picked(step))
+
+        # Pass 3: the rows to send.
+        out = io.StringIO()
+        out_writer = csv.writer(out, lineterminator="\n")
+        out_writer.writerow(out_header)
+        for k, row in enumerate(_data_rows(archive, info, width)):
+            if k in wanted:
+                out_writer.writerow(fields(k, row))
+    answer.update({"rows_returned": len(wanted), "every_nth": step, "content": out.getvalue()})
+    return answer
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
@@ -554,7 +807,8 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
-    ``download_url``; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
+    ``download_url``; for the numbers of a run's results table that is too large, use
+    ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
     (a temp dir by default) and returns the path and size.
     """
     if _hosted():
@@ -743,6 +997,7 @@ _TOOLS = (
     run_simulation,
     simulation_status,
     fetch_results,
+    read_results_table,
     list_simulations,
     cancel_simulation,
     simulation_detail,
@@ -1045,6 +1300,21 @@ def _install_hosted_middleware(server: FastMCP) -> None:
     )
 
 
+def _configure_hosted_logging() -> None:
+    """INFO logging for this server's own records (tool calls, refusals), without request addresses.
+
+    httpx logs every request it sends at INFO with the full URL, and compose-api URLs carry what a
+    caller asked for: search words in the query string, and model, project, simulation and dataset ids
+    in the path. A public server keeps those out of its logs, so httpx logs warnings only (httpcore
+    logs only at DEBUG; it is set too, in case that changes). A failed tool call is still logged by
+    FastMCP with compose-api-client's error, which names the route that failed, so it can carry an id,
+    never a query string: that is what an operator needs to diagnose the failure.
+    """
+    logging.basicConfig(level=logging.INFO)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main() -> None:
     """Entry point.
 
@@ -1092,7 +1362,7 @@ def main() -> None:
         # Served over HTTP, callers are remote: hosted mode unless explicitly turned off.
         os.environ.setdefault("VIVA_MCP_HOSTED", "1")
     if _hosted():
-        logging.basicConfig(level=logging.INFO)
+        _configure_hosted_logging()
         _install_hosted_middleware(mcp)
         if os.getenv("COMPOSE_API_TOKEN"):
             logger.warning(
