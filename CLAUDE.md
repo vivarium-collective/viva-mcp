@@ -53,7 +53,7 @@ Before you trust a change that touches the compose-api contract or the auth path
 ## Versioning & release
 
 - `pyproject.toml` `version` is the package's only version source. `viva_mcp.__version__` comes from `importlib.metadata`, and `tests/test_version.py` guards that wiring. The deploy docs hardcode the version as prose (`deploy/DEPLOY.md` "Versioning", the commented `image:` tag in `deploy/docker-compose.viva-mcp.yml`), so update those when you bump it.
-- Release: push a `vX.Y.Z` tag on a commit on `main`, matching the pyproject version. `.github/workflows/release.yml` refuses a tag that is off `main` or does not match, runs the tests (Python 3.12 only), runs `uv build`, publishes to PyPI through trusted publishing (OIDC, no stored token), then builds and pushes `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`. Deploy by bumping `newTag` in `deploy/kustomize/vxrails/kustomization.yaml`.
+- Release: push a `vX.Y.Z` tag on a commit on `main`, matching the pyproject version. `.github/workflows/release.yml` refuses a tag that is off `main` or does not match, runs the tests (Python 3.12 only), runs `uv build`, publishes to PyPI through trusted publishing (OIDC, no stored token), then builds and pushes `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`. Bump `newTag` in `deploy/kustomize/vxrails/kustomization.yaml` in the same PR as the version. Merging deploys nothing: `virtualcell/vcell-fluxcd` pins Flux to one commit of this repo and the image to one digest, and a deploy is a PR there that moves both pins to the release (`deploy/DEPLOY.md`, "Production").
 - Dependency floors are the versions the suite and live probes ran against (`fastmcp<5`: the hosted policy subclasses its rate-limit middleware).
 
 ## Deployment docs (`deploy/`)
@@ -62,4 +62,4 @@ Before you trust a change that touches the compose-api contract or the auth path
 - `docker-compose.viva-mcp.yml`: a drop-in service for an existing compose-api stack.
 - `OAUTH.md`: the planned per-user OAuth (tier 3). viva-mcp acts only as the OAuth *resource server*; compose-api's Auth0 tenant is the authorization server. Not built yet.
 - `DIRECTORY.md`: the listing copy for the claude.ai connector directory submission.
-- `kustomize/vxrails/`: the production manifests (namespace, one-replica Deployment, Service, an Ingress for `/mcp` only on `compose.cam.uchc.edu`), deployed by Flux from `virtualcell/vcell-fluxcd`. Validate with `kubectl kustomize` + kubeconform.
+- `kustomize/vxrails/`: the production manifests (namespace, one-replica Deployment, Service, an Ingress for `/mcp` only on `compose.cam.uchc.edu`), deployed by Flux from `virtualcell/vcell-fluxcd`, pinned to one commit of this repo. Validate with `kubectl kustomize` + kubeconform.

@@ -26,20 +26,33 @@ with one Deployment, a Service, and an Ingress that claims only the `/mcp` path 
 path, and this Ingress's rate-limit annotations apply to its own path only). The Deployment
 reaches compose-api over its in-cluster Service, `http://api.compose-api-rke.svc.cluster.local:8000`.
 
-Flux applies it from this repo's `main` (`virtualcell/vcell-fluxcd`,
-`clusters/vxrails/viva-mcp-{source,kustomization}.yaml`), so **merging to main deploys**. A
-release:
+Flux applies it from `virtualcell/vcell-fluxcd`
+(`clusters/vxrails/viva-mcp-{source,kustomization}.yaml`), which pins this repo to **one
+commit** (`ref.commit`, with `branch: main`, so the commit must be on `main`) and the image to one
+digest (the Flux Kustomization's `images[].digest`). **Merging here, or re-pushing an image
+tag, deploys nothing**: the cluster's admins review every change that reaches it. Never
+force-push `main`: Flux stops syncing if the pinned commit disappears. A release:
 
-1. Bump `version` in `pyproject.toml`, merge, and push the tag `vX.Y.Z`. The release workflow
-   tests, publishes to PyPI, and pushes `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`.
-2. Bump `newTag` in `kustomize/vxrails/kustomization.yaml` to `X.Y.Z` and merge: Flux rolls it out.
+1. In one PR, bump `version` in `pyproject.toml` and `newTag` in
+   `kustomize/vxrails/kustomization.yaml` to `X.Y.Z`. Merge it and push the tag `vX.Y.Z` on
+   the merge commit. The release workflow tests, publishes to PyPI, and pushes
+   `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`.
+2. After the release run's `image` job has succeeded (and the package is still public), open
+   a `virtualcell/vcell-fluxcd` PR with Jim (`jcschaff`) as reviewer that moves both pins:
+   `commit` in `clusters/vxrails/viva-mcp-source.yaml` to `git rev-parse vX.Y.Z^{commit}`,
+   and `digest` in `clusters/vxrails/viva-mcp-kustomization.yaml` to the image index digest
+   (`docker buildx imagetools inspect ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`, the
+   `Digest:` line; the release run logs the same value). In the PR body, link
+   `https://github.com/vivarium-collective/viva-mcp/compare/<old>...<new>` and state the
+   `deploy/kustomize/` diff (or "none"), since the pin diff alone doesn't show what deploys.
+   Its merge deploys; tag that merge commit `deploy-viva-mcp-X.Y.Z`.
 
 **First deploy only**, in this order: (1) merge and tag `v0.2.0`, so the release workflow pushes
 the image; (2) check that the GHCR package `vivarium-collective/viva-mcp` is **public**, because
 the Deployment has no `imagePullSecrets`: 0.2.0's first push came out public, but if the package
 page ever shows Private, change it in package settings → Change visibility; (3) only then merge
-the `virtualcell/vcell-fluxcd` change that points Flux at this repo.
-Until (3), merges here deploy nothing, so the 0.2.0 `newTag` can land with the version bump.
+the `virtualcell/vcell-fluxcd` change that points Flux at this repo, pinned to the `v0.2.0`
+commit.
 
 Check it from outside with any MCP client against `https://compose.cam.uchc.edu/mcp`: the
 `whoami` tool reports `hosted: true`, `token_source`, and compose-api's health.
