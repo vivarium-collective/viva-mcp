@@ -32,27 +32,35 @@ Deployment reaches compose-api over its in-cluster Service,
 `http://api.compose-api-rke.svc.cluster.local:8000`. Before the first sign-in deploy, create the
 `viva-mcp-auth` secret ([`OAUTH.md`](OAUTH.md), "Secrets").
 
-**First sign-in deploy**, in this order, because the pod cannot start without each of these: (1) the
-Auth0 application, role and rule exist ([`OAUTH.md`](OAUTH.md), "What we need"); (2) the
-`viva-mcp-auth` secret is in the `viva-mcp` namespace; (3) `mcp.compose.cam.uchc.edu` resolves to the
-vxrails ingress, so cert-manager can get its certificate; (4) only then move the vcell-fluxcd pins to
-the release. At startup the server fetches Auth0's configuration, so Auth0 must be reachable from the
-cluster. The old `compose.cam.uchc.edu/mcp` path goes away with this release.
+**First deploy** (the sign-in release; nothing has been deployed before it), in this order, because
+the pod cannot start without each of these: (1) the Auth0 application, role and rule exist
+([`OAUTH.md`](OAUTH.md), "What we need"); (2) the `viva-mcp-auth` secret is in the `viva-mcp`
+namespace; (3) `mcp.compose.cam.uchc.edu` resolves to the vxrails ingress, so cert-manager can get
+its certificate; (4) the GHCR package `vivarium-collective/viva-mcp` is **public**, because the
+Deployment has no `imagePullSecrets` (if the package page ever shows Private, change it in package
+settings → Change visibility); (5) only then move the vcell-fluxcd pins to the release (below). At startup the server fetches Auth0's configuration, so Auth0 must be reachable from the
+cluster.
 
-Flux applies it from this repo's `main` (`virtualcell/vcell-fluxcd`,
-`clusters/vxrails/viva-mcp-{source,kustomization}.yaml`), so **merging to main deploys**. A
-release:
+Flux applies it from `virtualcell/vcell-fluxcd`
+(`clusters/vxrails/viva-mcp-{source,kustomization}.yaml`), which pins this repo to **one
+commit** (`ref.commit`, with `branch: main`, so the commit must be on `main`) and the image to one
+digest (the Flux Kustomization's `images[].digest`). **Merging here, or re-pushing an image
+tag, deploys nothing**: the cluster's admins review every change that reaches it. Never
+force-push `main`: Flux stops syncing if the pinned commit disappears. A release:
 
-1. Bump `version` in `pyproject.toml`, merge, and push the tag `vX.Y.Z`. The release workflow
-   tests, publishes to PyPI, and pushes `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`.
-2. Bump `newTag` in `kustomize/vxrails/kustomization.yaml` to `X.Y.Z` and merge: Flux rolls it out.
-
-**First deploy only**, in this order: (1) merge and tag `v0.2.0`, so the release workflow pushes
-the image; (2) check that the GHCR package `vivarium-collective/viva-mcp` is **public**, because
-the Deployment has no `imagePullSecrets`: 0.2.0's first push came out public, but if the package
-page ever shows Private, change it in package settings → Change visibility; (3) only then merge
-the `virtualcell/vcell-fluxcd` change that points Flux at this repo.
-Until (3), merges here deploy nothing, so the 0.2.0 `newTag` can land with the version bump.
+1. In one PR, bump `version` in `pyproject.toml` and `newTag` in
+   `kustomize/vxrails/kustomization.yaml` to `X.Y.Z`. Merge it and push the tag `vX.Y.Z` on
+   the merge commit. The release workflow tests, publishes to PyPI, and pushes
+   `ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`.
+2. After the release run's `image` job has succeeded (and the package is still public), open
+   a `virtualcell/vcell-fluxcd` PR with Jim (`jcschaff`) as reviewer that moves both pins:
+   `commit` in `clusters/vxrails/viva-mcp-source.yaml` to `git rev-parse vX.Y.Z^{commit}`,
+   and `digest` in `clusters/vxrails/viva-mcp-kustomization.yaml` to the image index digest
+   (`docker buildx imagetools inspect ghcr.io/vivarium-collective/viva-mcp:X.Y.Z`, the
+   `Digest:` line; the release run logs the same value). In the PR body, link
+   `https://github.com/vivarium-collective/viva-mcp/compare/<old>...<new>` and state the
+   `deploy/kustomize/` diff (or "none"), since the pin diff alone doesn't show what deploys.
+   Its merge deploys; tag that merge commit `deploy-viva-mcp-X.Y.Z`.
 
 Check it from outside with any MCP client against `https://mcp.compose.cam.uchc.edu/mcp`: after
 signing in, the `whoami` tool reports `hosted: true`, `token_source: sign-in`, and compose-api's health.
@@ -192,10 +200,10 @@ tier 3.
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
 by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.4.0**
-(0.2.0: hosted policy and curated public-model tools; 0.2.1: the `orient` tool, and request
-addresses kept out of hosted logs; 0.3.0: `read_results_table`, a results table's numbers
-reduced to fit one answer; 0.4.0: sign-in with a compose-api account and the `viva-mcp-user` role,
-and `VIVA_MCP_AUTH` required over HTTP).
+(0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
+addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
+fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
+with a compose-api account and the `viva-mcp-user` role, and `VIVA_MCP_AUTH` required over HTTP).
 
 ## Listing it
 

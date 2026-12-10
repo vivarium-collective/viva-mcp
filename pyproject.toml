@@ -10,7 +10,9 @@ keywords = ["mcp", "process-bigraph", "compose-api", "simulation", "systems-biol
 dependencies = [
     # Floors are the versions the suite and the live probes ran against. The hosted
     # policy subclasses FastMCP's rate-limit middleware, whose internals change in 5.
-    "fastmcp>=4.2.7,<5",
+    # 4.2.8 adds first-class MCP Apps support (fastmcp.apps.AppConfig, the `app=`
+    # kwarg on tool/resource, and UI_MIME_TYPE) that the visualize_run flipbook uses.
+    "fastmcp>=4.2.8,<5",
     # The typed client for compose-api. The base package is httpx/attrs only;
     # the server reads auth from COMPOSE_API_TOKEN, so the [auth] extra is optional.
     # Needs BadRequest.api_message, tags= on curated runs, dataset() and whoami().
@@ -30,6 +32,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["viva_mcp"]
+# The MCP App widget is package data (served by the ui:// resource), not a module.
+force-include = { "viva_mcp/flipbook.html" = "viva_mcp/flipbook.html" }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
