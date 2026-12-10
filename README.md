@@ -100,6 +100,21 @@ Register it with an MCP client (Claude Code example):
 claude mcp add viva-mcp -- viva-mcp
 ```
 
+### Use it in Claude
+
+- **Plugin (recommended):** the `viva` plugin bundles this connector together with the local
+  `viva-local` connector and the `viva:` skills — desktop app: **Customize → Plugins → Add
+  marketplace →** `vivarium-collective/viva-superpowers`; Claude Code:
+  `/plugin install viva@viva-superpowers`.
+- **Hosted connector (claude.ai, any device):** once the hosted endpoint is live,
+  [add it to Claude in one click](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Vivarium%20%28viva-mcp%29&connectorUrl=https%3A%2F%2Fcompose.cam.uchc.edu%2Fmcp)
+  (Settings → Connectors → Add custom connector, URL `https://compose.cam.uchc.edu/mcp`).
+  After the directory listing is approved, link its listing page here instead.
+- Try: *"Run BioModels BIOMD0000000012 and plot the three proteins."*
+
+Every tool carries MCP annotations: discovery and status tools are `readOnlyHint`,
+`run_*` create runs (public when anonymous), and `cancel_simulation` is destructive.
+
 ### Hosted (HTTP) transport
 
 For remote MCP clients that connect over a fixed URL (e.g. **claude.ai Chat**), run
