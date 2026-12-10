@@ -220,8 +220,10 @@ requestAnimationFrame(animate);
 //      MCP Apps spec (io.modelcontextprotocol/ui). The host passes the tool
 //      result to the iframe; we read result.structuredContent (FastMCP puts a
 //      dict tool's return there) or parse the first text block as JSON.
-//      NOTE: the exact initialize/handshake frames still need live validation on
-//      a claude.ai connector — this is the architecture seam, offline-unverified.
+//      The ui/initialize -> ui/notifications/initialized handshake below follows
+//      the spec lifecycle (the View MUST initialize before the host sends it
+//      anything); the exact live host frame shapes are still handled tolerantly
+//      until confirmed on a claude.ai connector.
 //  (2) window.VIVA_VIZ_PAYLOAD / an inline <script id="viva-payload"> — lets the
 //      player be opened and eyeballed in a plain browser with a demo payload.
 // ---------------------------------------------------------------------------
@@ -239,22 +241,52 @@ function extractPayload(toolResult) {
   return null;
 }
 
+// MCP Apps handshake (io.modelcontextprotocol/ui, spec 2026-01-26):
+//   View -> Host  request       ui/initialize  { protocolVersion, appInfo, appCapabilities }
+//   Host -> View  response      McpUiInitializeResult
+//   View -> Host  notification  ui/notifications/initialized
+//   Host -> View  notification  ui/notifications/tool-result  (params: CallToolResult)
+// Per the spec the host sends NOTHING (incl. the tool result) until it receives
+// `initialized`, so a readiness-only widget (the old MCP-UI iframe-ready pattern
+// this spec replaced) would never render once hosted.
+var MCP_INIT_ID = "viva-init";
+
+function postToHost(msg) {
+  try { if (window.parent) window.parent.postMessage(msg, "*"); } catch (e) {}
+}
+
 window.addEventListener("message", (ev) => {
   const d = ev.data;
   if (!d || typeof d !== "object") return;
-  // Tolerate both a notification envelope and a bare result, since the exact
-  // host frame shape is what remains to be confirmed live.
+  // (a) Host's response to our ui/initialize -> complete the handshake.
+  if (d.id === MCP_INIT_ID && (d.result !== undefined || d.error !== undefined)) {
+    postToHost({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    return;
+  }
+  // (b) Tool result = the payload we render. Tolerate a bare-result fallback
+  //     too, since real host frame shapes are still being confirmed live.
   if (d.method === "ui/notifications/tool-result" || d.method === "ui/tool-result") {
     const p = extractPayload(d.params || d.result);
     if (p) loadPayload(p);
+  } else if (d.method === "ui/notifications/tool-input") {
+    // Arguments arrive before the result; nothing to render yet.
   } else if (d.type === "tool-result" || d.toolResult) {
     const p = extractPayload(d.toolResult || d);
     if (p) loadPayload(p);
   }
 });
 
-// Signal readiness to the host (best-effort; harmless if no host is listening).
-try { window.parent && window.parent.postMessage({ jsonrpc: "2.0", method: "ui/ready" }, "*"); } catch (e) {}
+// Open the handshake (best-effort; harmless when no host is listening).
+postToHost({
+  jsonrpc: "2.0",
+  id: MCP_INIT_ID,
+  method: "ui/initialize",
+  params: {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "viva-viz-flipbook", version: "1" },
+    appCapabilities: {}
+  }
+});
 
 // Offline / plain-browser path.
 (function boot() {
