@@ -588,7 +588,7 @@ def _json_len(value: Any) -> int:
     return len(json.dumps(value, default=str).encode("utf-8"))
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def read_results_table(
     simulation_id: int,
     file: str | None = None,

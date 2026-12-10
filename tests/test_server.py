@@ -151,6 +151,14 @@ async def test_all_expected_tools_registered():
     } <= names
 
 
+async def test_every_tool_says_whether_it_changes_anything():
+    """Falsifies: a tool reaches clients without annotations, so they can't tell a read from a run
+    (one merge already left ``read_results_table`` without them)."""
+    async with Client(server.mcp) as c:
+        tools = await c.list_tools()
+    missing = [t.name for t in tools if t.annotations is None or t.annotations.readOnlyHint is None]
+    assert missing == []
+
 
 @pytest.mark.asyncio
 async def test_orient_tool_returns_playbook_and_honest_tool_map():
