@@ -295,6 +295,7 @@ def test_main_defaults_to_stdio(monkeypatch):
 
 def test_main_http_transport_from_flags(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
     monkeypatch.setattr(
         "sys.argv",
@@ -306,6 +307,7 @@ def test_main_http_transport_from_flags(monkeypatch):
 
 def test_main_http_transport_from_env(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setenv("VIVA_MCP_TRANSPORT", "http")
     monkeypatch.setenv("VIVA_MCP_PORT", "7070")
     monkeypatch.setattr("sys.argv", ["viva-mcp"])

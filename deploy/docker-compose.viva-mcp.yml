@@ -3,9 +3,10 @@
 # then point a TLS-terminating reverse proxy (nginx/Caddy/Traefik) at it so the
 # public URL is https://<host>/mcp.
 #
-# Auth: anonymous by default. Uncomment COMPOSE_API_TOKEN for a shared-service
-# -token tier, or leave it unset and let each client send its own
-# `Authorization: Bearer <token>` (per-user passthrough — see DEPLOY.md).
+# Auth: VIVA_MCP_AUTH must be set. `none` (below): anonymous, or a shared token
+# (uncomment COMPOSE_API_TOKEN), or each client's own `Authorization: Bearer`
+# header, forwarded as is: private deployments only (DEPLOY.md, auth tiers).
+# `auth0`: callers sign in with a compose-api account (OAUTH.md).
 
 services:
   viva-mcp:
@@ -13,7 +14,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     # Or use a published image instead of building:
-    # image: ghcr.io/vivarium-collective/viva-mcp:0.3.0
+    # image: ghcr.io/vivarium-collective/viva-mcp:0.4.0
     restart: unless-stopped
     environment:
       # Point at the INTERNAL compose-api service when co-located (lower latency,
@@ -26,6 +27,7 @@ services:
       VIVA_MCP_HOST: 0.0.0.0
       VIVA_MCP_PORT: "8000"
       VIVA_MCP_PATH: /mcp
+      VIVA_MCP_AUTH: none
       # COMPOSE_API_TOKEN: ${VIVA_MCP_SERVICE_TOKEN}   # optional shared-token tier
     ports:
       - "8000:8000"   # reverse-proxy TLS terminates in front of this

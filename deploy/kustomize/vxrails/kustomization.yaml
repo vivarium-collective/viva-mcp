@@ -1,4 +1,4 @@
-# viva-mcp on the vxrails cluster, next to compose-api: https://compose.cam.uchc.edu/mcp
+# viva-mcp on the vxrails cluster, next to compose-api: https://mcp.compose.cam.uchc.edu/mcp
 #
 # Applied by Flux from this repo's main branch (virtualcell/vcell-fluxcd,
 # clusters/vxrails/viva-mcp-{source,kustomization}.yaml). A release is a merge to main that
@@ -11,10 +11,11 @@ namespace: viva-mcp
 
 images:
   - name: ghcr.io/vivarium-collective/viva-mcp
-    newTag: 0.3.0
+    newTag: 0.4.0
 
 resources:
   - namespace.yaml
   - deployment.yaml
   - service.yaml
+  - pvc.yaml
   - ingress.yaml

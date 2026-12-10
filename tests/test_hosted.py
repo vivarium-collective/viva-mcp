@@ -453,6 +453,7 @@ async def test_tool_call_log_escapes_caller_supplied_names(caplog):
 def test_main_warns_when_a_server_token_is_set_in_hosted_mode(monkeypatch, caplog):
     """Falsifies: a hosted server silently lets every anonymous caller act as its own account (finding 5)."""
     monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setenv("COMPOSE_API_TOKEN", "service-token")
     monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
     monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
@@ -504,6 +505,7 @@ async def test_catalog_cached_for_anonymous_only():
 
 def test_main_http_turns_on_hosted_mode_and_installs_policy_once(monkeypatch):
     monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
     monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
     server.main()

@@ -7,10 +7,10 @@
 # client) connects to.
 #
 #   build:  docker build -t viva-mcp .
-#   run:    docker run -p 8000:8000 viva-mcp        # serves at http://0.0.0.0:8000/mcp
+#   run:    docker run -p 127.0.0.1:8000:8000 -e VIVA_MCP_AUTH=none viva-mcp   # http://127.0.0.1:8000/mcp
 #
-# The container is single-identity/anonymous by default; see DEPLOY.md for the
-# auth tiers (anonymous, shared service token, or per-request token passthrough).
+# It will not start until VIVA_MCP_AUTH says who may call: auth0 (callers sign in,
+# deploy/OAUTH.md) or none (no sign-in, private deployments only; deploy/DEPLOY.md).
 
 FROM python:3.12-slim
 
