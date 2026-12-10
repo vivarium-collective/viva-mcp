@@ -52,6 +52,41 @@ including the viva workspaces registered on compose-api.
 
 Read `catalog` / `list_environments` before authoring a document to see which process/step classes are available and in which environment.
 
+### Interactive visualization (MCP Apps) — prototype
+
+| Tool | What it does | compose-api |
+|---|---|---|
+| `visualize_run` | Render a run's **2D lattice-field** output as an interactive **flipbook** (spatial-field movie) inside the conversation; `demo=True` previews the player with labeled synthetic frames | `results` |
+
+`visualize_run` is a **proof-of-architecture** for schema-driven interactive viz via the
+[MCP Apps extension](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`).
+It returns a compact frame payload and is linked (via FastMCP's native `app=`/`_meta.ui`
+support) to a `ui://viva-viz/flipbook.html` **resource** — a self-contained HTML widget a
+supporting host (e.g. Claude Science) renders as a sandboxed iframe and plays with
+play/pause/scrub.
+
+- **Schema-driven dispatch.** The renderer is chosen from the composite's typed ports
+  (`bigraph-schema`): a port that is a 2D `array` (a lattice field) selects the flipbook;
+  other shapes fall back to a declared (not-yet-built) `timeseries` seam. So it generalizes
+  across spatial models (viva-cpm, reaction-diffusion, vivarium-tyssue) rather than being
+  hardcoded to one. See `viva_mcp/viz.py` (`dispatch_view`, `VIEW_RENDERERS`).
+- **Reuse.** The canvas frame-player (per-frame draw of a 2D array through a heat ramp +
+  transport) is adapted from viva-cpm's spatial viewer (`viva-cpm/viewer/viewer.js`,
+  `_capture_spatial.py`), re-expressed dependency-free (no three.js/CDN) so the widget is
+  a single self-contained file (CSP-friendly for the sandboxed iframe).
+- **Confirmed MCP Apps facts** (against the spec + FastMCP 4.2.8): the UI resource mimeType is
+  `text/html;profile=mcp-app`; FastMCP passes a tool's `app=AppConfig(...)` through as
+  `_meta.ui` (camelCase: `resourceUri`, `visibility`, `csp.connectDomains`, …) and resolves the
+  `ui://` resource's mimeType automatically — so MCP Apps is wireable on this server with no
+  lower-level plumbing.
+- **Offline-validated vs live-pending.** Validated offline: the tool payload, the schema→renderer
+  dispatch, the `ui://` resource registration + mimeType, the `_meta.ui.resourceUri` link, and the
+  self-contained player (opens in a plain browser via `window.VIVA_VIZ_PAYLOAD`). **Still needs a
+  live claude.ai connector** (no public https endpoint yet): the actual in-conversation render, the
+  `@modelcontextprotocol/ext-apps` postMessage handshake, the CSP, and the real results-archive
+  field/member shape (the extractor is best-effort, untested against live emitter output). See the
+  PR description for the "how to test live" note.
+
 ## Install & run
 
 ```bash
@@ -64,6 +99,21 @@ Register it with an MCP client (Claude Code example):
 ```bash
 claude mcp add viva-mcp -- viva-mcp
 ```
+
+### Use it in Claude
+
+- **Plugin (recommended):** the `viva` plugin bundles this connector together with the local
+  `viva-local` connector and the `viva:` skills — desktop app: **Customize → Plugins → Add
+  marketplace →** `vivarium-collective/viva-superpowers`; Claude Code:
+  `/plugin install viva@viva-superpowers`.
+- **Hosted connector (claude.ai, any device):** once the hosted endpoint is live,
+  [add it to Claude in one click](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Vivarium%20%28viva-mcp%29&connectorUrl=https%3A%2F%2Fcompose.cam.uchc.edu%2Fmcp)
+  (Settings → Connectors → Add custom connector, URL `https://compose.cam.uchc.edu/mcp`).
+  After the directory listing is approved, link its listing page here instead.
+- Try: *"Run BioModels BIOMD0000000012 and plot the three proteins."*
+
+Every tool carries MCP annotations: discovery and status tools are `readOnlyHint`,
+`run_*` create runs (public when anonymous), and `cancel_simulation` is destructive.
 
 ### Hosted (HTTP) transport
 
@@ -118,7 +168,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 21 tools (including `orient`), validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 22 tools (including `orient` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
