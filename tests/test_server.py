@@ -146,7 +146,10 @@ async def test_all_expected_tools_registered():
         "run_biosimulations_project",
         "search_biomodels",
         "run_biomodel",
+        # interactive visualization (MCP Apps)
+        "visualize_run",
     } <= names
+
 
 
 @pytest.mark.asyncio

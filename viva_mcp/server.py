@@ -37,6 +37,7 @@ from typing import Annotated, Any
 import anyio
 from anyio import to_thread
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig, ResourceCSP
 from pydantic import Field
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
@@ -54,6 +55,8 @@ except Exception:  # pragma: no cover - attrs is a hard dep of the client
 
 from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
 
+from viva_mcp import viz
+
 DEFAULT_URL = "https://compose.cam.uchc.edu"
 
 #: Every submission made through this server carries this tag, so its usage can be counted on
@@ -64,7 +67,9 @@ RUN_TAG = "viva-mcp"
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
 
 #: Tools that download results into this server's memory when hosted: they queue for a slot.
-FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table"})
+#: ``visualize_run`` pulls a run's results archive to build its frame payload, so it queues too
+#: (the demo path downloads nothing but a spare slot is cheap).
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
 CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
@@ -294,7 +299,7 @@ def _first_line(doc: str | None) -> str:
     return ""
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def orient() -> dict:
     """The playbook for driving this connector, plus every tool's one-line purpose; call first if unsure.
 
@@ -312,7 +317,7 @@ def orient() -> dict:
     }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def whoami() -> dict:
     """Who the server is authenticated as (or anonymous), and service health.
 
@@ -341,21 +346,21 @@ def whoami() -> dict:
         return out
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulators() -> dict:
     """List the simulators compose-api can run (the run catalog)."""
     with _session() as s:
         return {"simulators": _jsonable(s.simulators())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_processes() -> dict:
     """List the process-bigraph processes registered on the service."""
     with _session() as s:
         return {"processes": _jsonable(s.processes())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 def run_simulation(
     document: str | None = None,
     document_path: str | None = None,
@@ -434,14 +439,14 @@ def run_simulation(
     }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_status(simulation_id: int) -> dict:
     """Current status of a submitted simulation (poll until terminal)."""
     with _session() as s:
         return {"simulation_id": simulation_id, "status": _jsonable(s.status(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True})
 def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[str] | None = None) -> dict:
     """A finished simulation's results. Call only once the run is terminal (see ``simulation_status``).
 
@@ -721,14 +726,14 @@ def read_results_table(
     return answer
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulations(limit: int = 20, mine: bool = False, status: str | None = None) -> dict:
     """List recent simulations on the service (filter by status, or only yours)."""
     with _session() as s:
         return {"simulations": _jsonable(s.simulations(limit=limit, mine=mine, status=status))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": True})
 def cancel_simulation(simulation_id: int) -> dict:
     """Cancel a running simulation."""
     with _session() as s:
@@ -738,7 +743,7 @@ def cancel_simulation(simulation_id: int) -> dict:
 # ---- P2: run observability, datasets, registry / core ----
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_detail(simulation_id: int) -> dict:
     """Detail for one simulation: its latest job, and how many events and datasets its run recorded.
 
@@ -749,7 +754,7 @@ def simulation_detail(simulation_id: int) -> dict:
         return {"simulation_id": simulation_id, "detail": _jsonable(s.simulation(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_events(
     simulation_id: int,
     after: int | None = None,
@@ -769,14 +774,14 @@ def simulation_events(
         }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_trace(simulation_id: int) -> dict:
     """A run's execution trace as a tree of spans, each with its own events — where the run spent its time."""
     with _session() as s:
         return {"simulation_id": simulation_id, "trace": _jsonable(s.trace(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_datasets(
     simulation_id: int | None = None,
     kind: str | None = None,
@@ -797,7 +802,7 @@ def list_datasets(
         }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True})
 def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
@@ -833,7 +838,7 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     return {"dataset_id": dataset_id, "path": str(p), "bytes": p.stat().st_size if p.exists() else None}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def catalog() -> dict:
     """The registry: every entry with its curation level and the environments that provide its classes.
 
@@ -844,7 +849,7 @@ def catalog() -> dict:
         return {"catalog": _jsonable(s.catalog())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_environments() -> dict:
     """The environments documents run in, with what their interface manifests hold.
 
@@ -854,7 +859,7 @@ def list_environments() -> dict:
         return {"environments": _jsonable(s.environments())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_steps() -> dict:
     """List the process-bigraph Steps registered on the service (the /core steps catalog; see also list_processes)."""
     with _session() as s:
@@ -869,7 +874,7 @@ def _member_ids(result: Any) -> list[int]:
     return [m.simulation_id for c in getattr(result, "comparisons", None) or [] for m in c.members]
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def search_biosimulations(query: str = "", limit: int = 20) -> dict:
     """Search the public BioSimulations project library (published, reproducible SED-ML/OMEX models).
 
@@ -879,7 +884,7 @@ def search_biosimulations(query: str = "", limit: int = 20) -> dict:
         return {"projects": _jsonable(s.biosimulations_search(query, limit=limit))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 def run_biosimulations_project(project_id: str, solvers: list[str] | None = None) -> dict:
     """Re-run a public BioSimulations project on compose-api and compare it with the published results.
 
@@ -895,7 +900,7 @@ def run_biosimulations_project(project_id: str, solvers: list[str] | None = None
     return {"project_id": project_id, "simulation_ids": ids, "result": _jsonable(result)}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
     """Search the BioModels repository (curated SBML models by default).
 
@@ -905,7 +910,7 @@ def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
         return {"models": _jsonable(s.biomodels_search(query, limit=limit, curated=curated))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
     """Run a BioModels model on compose-api with one or more SED-ML solvers and compare their results.
 
@@ -919,6 +924,65 @@ def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
+
+
+# ---- interactive visualization (MCP Apps prototype): schema-driven flipbook ----
+
+
+@mcp.resource(
+    viz.FLIPBOOK_URI,
+    name="viva-viz flipbook",
+    description="Interactive spatial-field flipbook player (MCP App UI for visualize_run).",
+    app=True,  # marks this a ui:// MCP App resource; mimeType resolves to text/html;profile=mcp-app
+)
+def flipbook_widget() -> str:
+    """The self-contained HTML of the lattice-field flipbook MCP App (no external CDN).
+
+    Linked from ``visualize_run`` via ``_meta.ui.resourceUri``; the host renders it as a
+    sandboxed iframe and passes the tool result in for the player to animate.
+    """
+    return viz.flipbook_html()
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "openWorldHint": True},
+    app=AppConfig(
+        resource_uri=viz.FLIPBOOK_URI,
+        visibility=["app", "model"],
+        # Everything is inlined into the widget, so no external origins are needed.
+        csp=ResourceCSP(connect_domains=[], resource_domains=[]),
+    )
+)
+def visualize_run(
+    simulation_id: int | None = None,
+    demo: bool = False,
+    field: str | None = None,
+    max_frames: int = 24,
+) -> dict:
+    """Render a run's 2D lattice-field output as an interactive flipbook (spatial-field movie).
+
+    Returns a compact, self-describing frame payload that the ``viva-viz flipbook`` MCP App
+    (a sandboxed iframe in the conversation) plays with play/pause/scrub. The renderer is chosen
+    **from the composite's typed ports** (schema-driven): a 2D lattice-field port selects the
+    flipbook; other port shapes fall back to a (not-yet-built) timeseries view — so the same tool
+    generalizes across spatial models (viva-cpm, reaction-diffusion, vivarium-tyssue).
+
+    Pass ``simulation_id`` to visualize a finished run's field timeseries (poll ``simulation_status``
+    first). Pass ``demo=True`` for a clearly-labeled SYNTHETIC lattice-field movie that proves the
+    player without a run. ``field`` picks a named field; ``max_frames`` caps frames (evenly sampled).
+    """
+    if demo:
+        return viz.demo_payload()
+    if simulation_id is None:
+        raise ToolError(
+            "pass a `simulation_id` (a finished spatial-field run) to visualize, or `demo=True` for a "
+            "labeled synthetic lattice-field preview of the player."
+        )
+    with _session() as s:
+        blob = s.results(simulation_id)
+    return viz.payload_from_results_archive(
+        blob, simulation_id=simulation_id, field=field, max_frames=max_frames
+    )
 
 
 #: Every tool this server registers, in call order. ``orient`` reads it (at call time) to build its
@@ -948,6 +1012,7 @@ _TOOLS = (
     run_biosimulations_project,
     search_biomodels,
     run_biomodel,
+    visualize_run,
 )
 
 

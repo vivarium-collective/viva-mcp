@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>viva-viz · lattice-field flipbook</title>
+<style>
+  /* Self-contained: no external CDN, no imports — one file, to avoid CSP friction
+     in the sandboxed MCP App iframe (allow-scripts allow-same-origin only). */
+  :root { --bg:#0b0f14; --panel:#141a22; --edge:#28323f; --fg:#e6edf3; --muted:#93a1b0;
+    --dim:#6b7987; --accent:#4aa3ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  #app { display:flex; flex-direction:column; height:100vh; min-height:320px; }
+  header { padding:10px 14px; border-bottom:1px solid var(--edge); }
+  header h1 { margin:0; font-size:14px; letter-spacing:.2px; }
+  header .sub { color:var(--dim); font-size:11px; margin-top:2px; }
+  #demo-badge { display:none; margin-left:8px; padding:1px 7px; border-radius:10px;
+    background:#3a2d13; color:#f1c453; font-size:10px; font-weight:600; vertical-align:1px; }
+  #stage { flex:1; position:relative; min-height:0; display:flex;
+    align-items:center; justify-content:center; overflow:hidden; }
+  canvas { image-rendering:pixelated; max-width:100%; max-height:100%;
+    border:1px solid var(--edge); border-radius:6px; background:#05070a; }
+  #msg { position:absolute; color:var(--muted); font-size:12px; padding:0 18px; text-align:center; }
+  #transport { border-top:1px solid var(--edge); background:var(--panel);
+    display:flex; align-items:center; gap:10px; padding:9px 14px; }
+  button { background:#202a36; color:var(--fg); border:1px solid var(--edge);
+    border-radius:7px; padding:5px 9px; cursor:pointer; font-size:13px; min-width:32px; }
+  button:hover { background:#2a3644; }
+  #scrub { flex:1; accent-color:var(--accent); }
+  #frame-label { color:var(--muted); font-variant-numeric:tabular-nums; font-size:11.5px;
+    min-width:120px; text-align:right; }
+  label { color:var(--dim); font-size:11px; display:flex; align-items:center; gap:5px; }
+  #speed { width:76px; accent-color:var(--accent); }
+  #legend { display:flex; align-items:center; gap:7px; padding:6px 14px; font-size:11px;
+    color:var(--dim); border-top:1px solid var(--edge); }
+  #legend .bar { height:10px; width:120px; border-radius:3px; border:1px solid var(--edge); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>lattice-field flipbook<span id="demo-badge">DEMO</span></h1>
+    <div class="sub" id="subtitle">waiting for a run to visualize…</div>
+  </header>
+  <div id="stage"><canvas id="cv" width="320" height="320"></canvas>
+    <div id="msg">waiting for tool result…</div>
+  </div>
+  <div id="transport">
+    <button id="first" title="first frame">⏮</button>
+    <button id="stepback" title="step back">◀</button>
+    <button id="play" title="play / pause">▶</button>
+    <button id="stepfwd" title="step forward">▶▶</button>
+    <input id="scrub" type="range" min="0" max="0" value="0">
+    <label>speed <input id="speed" type="range" min="1" max="30" value="8"></label>
+    <label><input type="checkbox" id="loop" checked> loop</label>
+    <span id="frame-label">—</span>
+  </div>
+  <div id="legend">
+    <span id="legend-field">field</span>
+    <span class="bar" id="legend-bar"></span>
+    <span id="legend-lo">0</span><span>→</span><span id="legend-hi">1</span>
+  </div>
+</div>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// viva-viz flipbook player.
+//
+// Rendering approach reused from viva-cpm's spatial viewer
+// (viva-cpm/viewer/viewer.js): a per-frame canvas draw of a 2D array through a
+// perceptual heat ramp, with a full play/pause/scrub/step transport. Re-expressed
+// here as a dependency-free canvas-2D player (viva-cpm's viewer uses three.js /
+// a CDN import map; an MCP App iframe must be self-contained, so we draw the
+// scalar field straight to an ImageData and scale it up with nearest-neighbor,
+// which is what the viewer's NearestFilter texture did).
+//
+// Frame payload (from the visualize_run tool): see viva_mcp/viz.py build_payload.
+//   { nx, ny, dtype:"float32"|"uint8", encoding:"base64", colormap, value_range:[lo,hi],
+//     field, demo, source, frames:[{t, data:<base64 raw row-major little-endian>}] }
+// ---------------------------------------------------------------------------
+
+// Perceptual-ish ramp, lifted from viva-cpm/viewer.js heat() stops.
+const HEAT = [[13,17,23],[40,40,110],[40,100,140],[30,150,130],[120,195,70],[250,232,60]];
+function heat(t) {
+  t = Math.max(0, Math.min(1, t));
+  const f = t * (HEAT.length - 1), i = Math.min(HEAT.length - 2, Math.floor(f));
+  const a = f - i, s0 = HEAT[i], s1 = HEAT[i + 1];
+  return [(s0[0]+(s1[0]-s0[0])*a)|0, (s0[1]+(s1[1]-s0[1])*a)|0, (s0[2]+(s1[2]-s0[2])*a)|0];
+}
+// A small categorical palette for integer "type" grids (viva-cpm lattices).
+const CAT = [[11,15,20],[90,200,120],[240,150,60],[120,120,130],[70,140,230],
+            [210,90,90],[180,120,220],[230,210,90],[90,200,200]];
+
+const $ = (s) => document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const scrub = $("#scrub"), playBtn = $("#play"), speedEl = $("#speed"), loopEl = $("#loop");
+const frameLabel = $("#frame-label"), msg = $("#msg");
+
+let model = null;       // decoded { nx, ny, colormap, lo, hi, frames:[Float64Array|…], times }
+let frameIdx = 0, playing = false, lastT = 0;
+
+function b64ToBytes(b64) {
+  const bin = atob(b64), n = bin.length, out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function decodeFrame(dataB64, dtype, n) {
+  const bytes = b64ToBytes(dataB64);
+  if (dtype === "uint8") return bytes;                       // length n
+  // float32 little-endian
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = dv.getFloat32(i * 4, true);
+  return out;
+}
+
+function loadPayload(p) {
+  if (!p || !Array.isArray(p.frames) || !p.frames.length) {
+    msg.style.display = "block";
+    msg.textContent = (p && p.note) ? p.note
+      : "no lattice-field frames in this result (nothing to play).";
+    model = null; return;
+  }
+  const nx = p.nx, ny = p.ny, n = nx * ny;
+  model = {
+    nx, ny, colormap: p.colormap || "viridis",
+    lo: (p.value_range && p.value_range[0]) || 0,
+    hi: (p.value_range && p.value_range[1]) || 1,
+    frames: p.frames.map((f) => decodeFrame(f.data, p.dtype || "float32", n)),
+    times: p.frames.map((f) => (f.t == null ? null : f.t)),
+  };
+  // offscreen nx×ny image, scaled up by drawImage (nearest, via pixelated canvas)
+  model.img = ctx.createImageData(nx, ny);
+  const off = document.createElement("canvas"); off.width = nx; off.height = ny;
+  model.off = off; model.offctx = off.getContext("2d");
+
+  $("#demo-badge").style.display = p.demo ? "inline-block" : "none";
+  $("#subtitle").textContent =
+    `${p.field || "field"} · ${nx}×${ny} lattice · ${p.frames.length} frames · source: ${p.source || "?"}`;
+  $("#legend-field").textContent = p.field || "field";
+  $("#legend-lo").textContent = (+model.lo).toPrecision(3);
+  $("#legend-hi").textContent = (+model.hi).toPrecision(3);
+  paintLegend();
+  msg.style.display = "none";
+  frameIdx = 0; scrub.max = String(p.frames.length - 1); scrub.value = "0";
+  fit(); showFrame(0);
+}
+
+function paintLegend() {
+  const bar = $("#legend-bar"), w = 120;
+  const c = document.createElement("canvas"); c.width = w; c.height = 10;
+  const g = c.getContext("2d");
+  for (let x = 0; x < w; x++) {
+    const rgb = model.colormap === "type" ? CAT[Math.min(CAT.length-1, Math.round(x/w*(CAT.length-1)))]
+                                           : heat(x / (w - 1));
+    g.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`; g.fillRect(x, 0, 1, 10);
+  }
+  bar.style.backgroundImage = `url(${c.toDataURL()})`;
+  bar.style.backgroundSize = "cover";
+}
+
+function fit() {
+  if (!model) return;
+  const stage = $("#stage"), pad = 16;
+  const availW = stage.clientWidth - pad, availH = stage.clientHeight - pad;
+  const scale = Math.max(1, Math.floor(Math.min(availW / model.nx, availH / model.ny)));
+  cv.width = model.nx * scale; cv.height = model.ny * scale;
+  ctx.imageSmoothingEnabled = false;
+}
+
+function showFrame(i) {
+  if (!model) return;
+  frameIdx = Math.max(0, Math.min(model.frames.length - 1, i | 0));
+  const { nx, ny, lo, hi } = model, span = (hi - lo) || 1;
+  const grid = model.frames[frameIdx], img = model.img.data;
+  for (let k = 0; k < nx * ny; k++) {
+    let rgb;
+    if (model.colormap === "type") rgb = CAT[((grid[k] | 0) % CAT.length + CAT.length) % CAT.length];
+    else rgb = heat((grid[k] - lo) / span);
+    const d = k * 4; img[d] = rgb[0]; img[d+1] = rgb[1]; img[d+2] = rgb[2]; img[d+3] = 255;
+  }
+  model.offctx.putImageData(model.img, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(model.off, 0, 0, cv.width, cv.height);
+  scrub.value = String(frameIdx);
+  const t = model.times[frameIdx];
+  frameLabel.textContent = `frame ${frameIdx}/${model.frames.length - 1}` + (t == null ? "" : ` · t=${t}`);
+}
+
+function pause() { playing = false; playBtn.textContent = "▶"; }
+scrub.addEventListener("input", () => { pause(); showFrame(+scrub.value); });
+playBtn.addEventListener("click", () => {
+  if (!model) return;
+  playing = !playing; playBtn.textContent = playing ? "❚❚" : "▶";
+  if (playing && frameIdx >= model.frames.length - 1) showFrame(0);
+});
+$("#first").addEventListener("click", () => { pause(); showFrame(0); });
+$("#stepback").addEventListener("click", () => { pause(); showFrame(frameIdx - 1); });
+$("#stepfwd").addEventListener("click", () => { pause(); showFrame(frameIdx + 1); });
+window.addEventListener("resize", () => { fit(); showFrame(frameIdx); });
+
+function animate(t) {
+  requestAnimationFrame(animate);
+  if (playing && model) {
+    if (t - lastT > 1000 / (+speedEl.value)) {
+      lastT = t;
+      if (frameIdx < model.frames.length - 1) showFrame(frameIdx + 1);
+      else if (loopEl.checked) showFrame(0);
+      else pause();
+    }
+  }
+}
+requestAnimationFrame(animate);
+
+// ---------------------------------------------------------------------------
+// Payload intake. Two paths:
+//  (1) MCP Apps host bridge — JSON-RPC over postMessage, "ui/" prefixed, per the
+//      MCP Apps spec (io.modelcontextprotocol/ui). The host passes the tool
+//      result to the iframe; we read result.structuredContent (FastMCP puts a
+//      dict tool's return there) or parse the first text block as JSON.
+//      The ui/initialize -> ui/notifications/initialized handshake below follows
+//      the spec lifecycle (the View MUST initialize before the host sends it
+//      anything); the exact live host frame shapes are still handled tolerantly
+//      until confirmed on a claude.ai connector.
+//  (2) window.VIVA_VIZ_PAYLOAD / an inline <script id="viva-payload"> — lets the
+//      player be opened and eyeballed in a plain browser with a demo payload.
+// ---------------------------------------------------------------------------
+function extractPayload(toolResult) {
+  if (!toolResult) return null;
+  if (toolResult.structuredContent) return toolResult.structuredContent;
+  const content = toolResult.content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block && block.type === "text" && typeof block.text === "string") {
+        try { return JSON.parse(block.text); } catch (e) { /* not json */ }
+      }
+    }
+  }
+  return null;
+}
+
+// MCP Apps handshake (io.modelcontextprotocol/ui, spec 2026-01-26):
+//   View -> Host  request       ui/initialize  { protocolVersion, appInfo, appCapabilities }
+//   Host -> View  response      McpUiInitializeResult
+//   View -> Host  notification  ui/notifications/initialized
+//   Host -> View  notification  ui/notifications/tool-result  (params: CallToolResult)
+// Per the spec the host sends NOTHING (incl. the tool result) until it receives
+// `initialized`, so a readiness-only widget (the old MCP-UI iframe-ready pattern
+// this spec replaced) would never render once hosted.
+var MCP_INIT_ID = "viva-init";
+
+function postToHost(msg) {
+  try { if (window.parent) window.parent.postMessage(msg, "*"); } catch (e) {}
+}
+
+window.addEventListener("message", (ev) => {
+  const d = ev.data;
+  if (!d || typeof d !== "object") return;
+  // (a) Host's response to our ui/initialize -> complete the handshake.
+  if (d.id === MCP_INIT_ID && (d.result !== undefined || d.error !== undefined)) {
+    postToHost({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    return;
+  }
+  // (b) Tool result = the payload we render. Tolerate a bare-result fallback
+  //     too, since real host frame shapes are still being confirmed live.
+  if (d.method === "ui/notifications/tool-result" || d.method === "ui/tool-result") {
+    const p = extractPayload(d.params || d.result);
+    if (p) loadPayload(p);
+  } else if (d.method === "ui/notifications/tool-input") {
+    // Arguments arrive before the result; nothing to render yet.
+  } else if (d.type === "tool-result" || d.toolResult) {
+    const p = extractPayload(d.toolResult || d);
+    if (p) loadPayload(p);
+  }
+});
+
+// Open the handshake (best-effort; harmless when no host is listening).
+postToHost({
+  jsonrpc: "2.0",
+  id: MCP_INIT_ID,
+  method: "ui/initialize",
+  params: {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "viva-viz-flipbook", version: "1" },
+    appCapabilities: {}
+  }
+});
+
+// Offline / plain-browser path.
+(function boot() {
+  if (window.VIVA_VIZ_PAYLOAD) { loadPayload(window.VIVA_VIZ_PAYLOAD); return; }
+  const inline = document.getElementById("viva-payload");
+  if (inline && inline.textContent.trim()) {
+    try { loadPayload(JSON.parse(inline.textContent)); } catch (e) {}
+  }
+})();
+</script>
+</body>
+</html>
