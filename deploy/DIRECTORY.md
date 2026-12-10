@@ -11,9 +11,9 @@ placeholders — the hosted URL and the support contact — at submission time.
 | **Name** | viva-mcp |
 | **Tagline** | Run reproducible biological simulations in chat. |
 | **Category** | Science / Research (biology, systems biology, simulation) |
-| **Server URL** | `https://compose.cam.uchc.edu/mcp` |
+| **Server URL** | `https://mcp.compose.cam.uchc.edu/mcp` |
 | **Transport** | Remote MCP over Streamable-HTTP |
-| **Auth** | Launch: **No authentication**: browse, and run curated public models (anonymous, public runs). Follow-on: **OAuth 2.0** sign-in with compose-api accounts for your own composites — see [`OAUTH.md`](OAUTH.md). |
+| **Auth** | **OAuth 2.0** sign-in with a compose-api account ([`OAUTH.md`](OAUTH.md)). During the trial only holders of the `viva-mcp-user` role get in, so the listing waits for the public release. |
 | **Publisher** | Vivarium Collective |
 | **Support / contact** | `<SUPPORT_CONTACT>`  *(email or URL — supply at submission)* |
 | **Source** | https://github.com/vivarium-collective/viva-mcp |
@@ -54,13 +54,13 @@ placeholders — the hosted URL and the support contact — at submission time.
 For the README / docs once the URL is live (Markdown):
 
 ```markdown
-[![Add viva-mcp to Claude](https://img.shields.io/badge/Add_to-Claude-da7756)](https://claude.ai/connect?url=https%3A%2F%2Fcompose.cam.uchc.edu%2Fmcp)
+[![Add viva-mcp to Claude](https://img.shields.io/badge/Add_to-Claude-da7756)](https://claude.ai/connect?url=https%3A%2F%2Fmcp.compose.cam.uchc.edu%2Fmcp)
 ```
 
 Or the manual path, for the docs:
 
 > In claude.ai → **Settings → Connectors → Add custom connector**, paste
-> `https://compose.cam.uchc.edu/mcp`, and (Team/Enterprise) have an owner add it in organization
+> `https://mcp.compose.cam.uchc.edu/mcp`, and (Team/Enterprise) have an owner add it in organization
 > settings so members can Connect.
 
 ## Pre-submission checklist

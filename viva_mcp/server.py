@@ -25,6 +25,7 @@ import math
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -40,7 +41,8 @@ from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from pydantic import Field
 from fastmcp.exceptions import ToolError
-from fastmcp.server.middleware import Middleware
+from fastmcp.server.auth import require_roles
+from fastmcp.server.middleware import AuthMiddleware, Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
 from fastmcp.server.middleware.rate_limiting import (
     RateLimitError,
@@ -54,6 +56,8 @@ except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
 from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
+from starlette.middleware import Middleware as HTTPMiddleware
+from starlette.responses import JSONResponse
 
 from viva_mcp import viz
 
@@ -62,6 +66,30 @@ DEFAULT_URL = "https://compose.cam.uchc.edu"
 #: Every submission made through this server carries this tag, so its usage can be counted on
 #: compose-api (``list_simulations`` / ``ComposeSession.simulations(tags=[...])``).
 RUN_TAG = "viva-mcp"
+
+#: The claim in which compose-api's Auth0 tenant lists a signed-in user's roles (compose-api
+#: ``authentication.py``, ``ROLES_CLAIM``). Only tokens issued to a signed-in user carry it.
+ROLES_CLAIM = "https://api.biosimulations.org/roles"
+
+#: The compose-api role a caller must hold when callers sign in (``VIVA_MCP_AUTH=auth0``).
+DEFAULT_REQUIRED_ROLE = "viva-mcp-user"
+
+#: Settings ``VIVA_MCP_AUTH=auth0`` needs; ``deploy/DEPLOY.md`` describes each.
+AUTH0_SETTINGS = (
+    "VIVA_MCP_AUTH0_DOMAIN",
+    "VIVA_MCP_AUTH0_AUDIENCE",
+    "VIVA_MCP_AUTH0_CLIENT_ID",
+    "VIVA_MCP_AUTH0_CLIENT_SECRET",
+    "VIVA_MCP_BASE_URL",
+    "VIVA_MCP_JWT_SIGNING_KEY",
+)
+
+#: How this server asks Auth0 for a caller's token. ``offline_access`` gets a refresh token, so a session
+#: outlives one access token (without it the proxy can only send the person to sign in again). The
+#: ``resource`` parameter is not forwarded: Auth0 picks the token's audience from ``audience``, and with
+#: its resource-parameter profile on it would take this server's URL as the audience instead, a token
+#: compose-api refuses.
+AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {"required_scopes": ["openid", "offline_access"], "forward_resource": False}
 
 #: Tools that start computation on compose-api: gated by the kill switch and the global run budget.
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
@@ -130,24 +158,96 @@ def _token_from_request() -> str | None:
         headers = get_http_headers(include={"authorization"})
     except Exception:
         return None
-    auth = (headers.get("authorization") or "").strip()
-    if not auth:
-        return None
-    if auth[:7].lower() == "bearer ":
-        auth = auth[7:].strip()
-    return auth or None
+    auth = headers.get("authorization")
+    return _bearer_token(auth) if auth else None
+
+
+#: A bearer credential as RFC 6750 defines it: the scheme (any case), then a b64token.
+_BEARER = re.compile(r"bearer +([A-Za-z0-9._~+/-]+=*)", re.IGNORECASE)
+#: The longest token taken. Auth0 access tokens run to a few kilobytes even with many claims.
+MAX_BEARER_LENGTH = 8192
+
+
+def _bearer_token(value: str) -> str | None:
+    """The token in an ``Authorization`` header value, or ``None`` unless it is a well-formed bearer
+    credential no longer than ``MAX_BEARER_LENGTH``. Anything else (``Basic``, a bare token, spaces
+    inside, other characters) is never sent on to compose-api."""
+    match = _BEARER.fullmatch(value.strip(" \t"))  # HTTP's own whitespace only: str.strip() takes NBSP too
+    return match.group(1) if match and len(match.group(1)) <= MAX_BEARER_LENGTH else None
+
+
+class _BearerOnly:
+    """Refuses an HTTP request whose ``Authorization`` header is not one well-formed bearer token.
+
+    For ``VIVA_MCP_AUTH=none``, where the caller's token is sent on to compose-api. Without this, a
+    malformed header would quietly make the caller anonymous (whose runs are public), and a credential
+    of another kind, such as ``Basic``, would reach compose-api. The answer is RFC 6750's
+    ``invalid_request`` (400), not 401, which would send an MCP client off to sign in.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+            if values and (len(values) > 1 or _bearer_token(values[0].decode("latin-1")) is None):
+                response = JSONResponse(
+                    {"error": "invalid_request", "error_description": BEARER_REFUSAL},
+                    status_code=400,
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_request"'},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+BEARER_REFUSAL = (
+    f"The Authorization header must be one 'Bearer <token>' of at most {MAX_BEARER_LENGTH} characters; "
+    "viva-mcp refuses anything else rather than call compose-api without the account you meant."
+)
+
+
+def _http_middleware(auth: str) -> list[HTTPMiddleware]:
+    """HTTP middleware for ``main``'s server: without sign-in, the bearer header check."""
+    return [HTTPMiddleware(_BearerOnly)] if auth == "none" else []
+
+
+def _signed_in() -> bool:
+    """Whether callers sign in through this server (``VIVA_MCP_AUTH=auth0``, set up by ``main``)."""
+    return mcp.auth is not None
+
+
+def _signed_in_token() -> Any:
+    """The verified access token of the signed-in caller, or ``None``."""
+    from fastmcp.server.dependencies import get_access_token
+
+    return get_access_token()
+
+
+def _caller_token() -> str | None:
+    """The compose-api token this request acts with, if any.
+
+    When callers sign in, this is the Auth0 access token the server obtained for the caller at sign-in
+    (FastMCP's OAuth proxy keeps and refreshes it). The request's own Authorization header then holds a
+    token this server issued, which is never sent on. Otherwise it is the request's bearer token.
+    """
+    if _signed_in():
+        token = _signed_in_token()
+        return token.token if token is not None else None
+    return _token_from_request()
 
 
 def _session() -> ComposeSession:
     """A compose-api session.
 
-    Token resolution is per-request first: a bearer token on the incoming HTTP
-    request wins (the hosted, multi-user path), else ``COMPOSE_API_TOKEN`` from the
-    environment (stdio / single-identity local use), else anonymous (public runs).
+    Token resolution is per-request first: the caller's token wins (``_caller_token``: the
+    signed-in caller's, or a bearer header), else ``COMPOSE_API_TOKEN`` from the environment
+    (stdio / single-identity local use), else anonymous (public runs).
     """
     return ComposeSession(
         base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL),
-        token=_token_from_request() or os.getenv("COMPOSE_API_TOKEN") or None,
+        token=_caller_token() or os.getenv("COMPOSE_API_TOKEN") or None,
     )
 
 
@@ -172,7 +272,7 @@ def _has_identity() -> bool:
 
     viva-mcp does not verify the token; compose-api does, and rejects an invalid one with 401.
     """
-    return bool(_token_from_request() or os.getenv("COMPOSE_API_TOKEN"))
+    return bool(_caller_token() or os.getenv("COMPOSE_API_TOKEN"))
 
 
 def _public_url() -> str:
@@ -327,7 +427,7 @@ def whoami() -> dict:
     with _session() as s:
         out: dict[str, Any] = {"base_url": _public_url(), "hosted": _hosted()}
         out["token_source"] = (
-            "request" if _token_from_request()
+            ("sign-in" if _signed_in() else "request") if _caller_token()
             else "env" if os.getenv("COMPOSE_API_TOKEN")
             else "anonymous"
         )
@@ -1072,7 +1172,14 @@ mcp.add_middleware(_CallerFacingErrors())
 
 
 def _client_key(context: Any = None) -> str:
-    """The bucket key of the request's bearer token (a hash, never the token), else ``anonymous``."""
+    """The caller's bucket key, a hash: the signed-in user, else the bearer token; or ``anonymous``.
+
+    A signed-in user keeps one key across token refreshes, so refreshing buys no fresh allowance.
+    """
+    if _signed_in():
+        token = _signed_in_token()
+        subject = (token.claims or {}).get("sub") if token is not None else None
+        return "user:" + hashlib.sha256(subject.encode()).hexdigest()[:16] if subject else "anonymous"
     token = _token_from_request()
     if token:
         return "token:" + hashlib.sha256(token.encode()).hexdigest()[:16]
@@ -1119,7 +1226,8 @@ class _CallerRateLimit(RateLimitingMiddleware):
     ``VIVA_MCP_RATE_BURST``) only once compose-api has accepted it; until then its requests count as
     anonymous, so made-up tokens buy no extra allowance. compose-api is asked once per token at a
     time; an acceptance is remembered for an hour (a token revoked meanwhile keeps its bucket, and
-    compose-api still refuses its calls), a refusal for a minute.
+    compose-api still refuses its calls), a refusal for a minute. When callers sign in, FastMCP has
+    verified every request before it gets here, so each user has a bucket of their own from the start.
     """
 
     def __init__(self) -> None:
@@ -1137,7 +1245,7 @@ class _CallerRateLimit(RateLimitingMiddleware):
 
     async def on_request(self, context, call_next):
         key = _client_key()
-        if key != "anonymous" and key in self.accepted:
+        if key != "anonymous" and (_signed_in() or key in self.accepted):
             limiter = await self._client_limiters.acquire(key)
             try:
                 allowed = await limiter.consume()
@@ -1223,7 +1331,7 @@ class _HostedPolicy(Middleware):
 
     async def on_call_tool(self, context, call_next):
         name = context.message.name
-        logger.info("tool_call tool=%r caller=%s", name, "token" if _token_from_request() else "anonymous")
+        logger.info("tool_call tool=%r caller=%s", name, "token" if _caller_token() else "anonymous")
         if name in FETCH_TOOLS:
             return await self._fetch(context, call_next)
         if name not in COMPUTE_TOOLS:
@@ -1278,7 +1386,10 @@ class _AnonymousCatalogCache(ResponseCachingMiddleware):
 
 
 def _install_hosted_middleware(server: FastMCP) -> None:
-    """Add the hosted request policy to ``server`` (once). Outermost first: rate limit, policy, cache."""
+    """Add the hosted request policy to ``server`` (once). Outermost first: rate limit, policy, cache.
+
+    The anonymous catalog cache is left out when callers sign in: there are no anonymous callers.
+    """
     if any(isinstance(m, _HostedPolicy) for m in server.middleware):
         return
     rate_limit = _CallerRateLimit()
@@ -1290,6 +1401,8 @@ def _install_hosted_middleware(server: FastMCP) -> None:
             fetches=_int_env("VIVA_MCP_FETCH_CONCURRENCY", 2),
         )
     )
+    if _signed_in():
+        return
     server.add_middleware(
         _AnonymousCatalogCache(
             rate_limit,
@@ -1297,6 +1410,41 @@ def _install_hosted_middleware(server: FastMCP) -> None:
                 included_tools=list(CATALOG_TOOLS), ttl=_int_env("VIVA_MCP_CACHE_TTL", 300)
             ),
         )
+    )
+
+
+def _install_sign_in(server: FastMCP, provider: Any, role: str) -> None:
+    """Make every caller of ``server`` sign in through ``provider`` and hold the compose-api role ``role``.
+
+    Without a valid token from ``provider`` FastMCP answers 401 before any tool runs. A signed-in caller
+    without ``role`` in compose-api's roles claim sees no tools and may call none (FastMCP's
+    ``require_roles``, which denies a token lacking the claim). Installed before the hosted policy, so a
+    refused caller never reaches it.
+    """
+    server.auth = provider
+    server.add_middleware(AuthMiddleware(auth=require_roles(role, extract=lambda claims: claims[ROLES_CLAIM])))
+
+
+def _auth0_from_env() -> Any:
+    """FastMCP's Auth0 OAuth proxy, configured from ``AUTH0_SETTINGS``.
+
+    This server is a confidential Auth0 application. A caller signs in to compose-api's Auth0 tenant
+    through it and gets a token this server issues. The Auth0 token for compose-api's API stays here,
+    encrypted under ``FASTMCP_HOME`` with a key derived from ``VIVA_MCP_JWT_SIGNING_KEY``.
+    """
+    from fastmcp.server.auth.providers.auth0 import Auth0Provider
+
+    missing = [name for name in AUTH0_SETTINGS if not (os.getenv(name) or "").strip()]
+    if missing:
+        raise SystemExit("viva-mcp: VIVA_MCP_AUTH=auth0 needs " + ", ".join(missing) + " (deploy/DEPLOY.md)")
+    return Auth0Provider(
+        config_url=f"https://{os.environ['VIVA_MCP_AUTH0_DOMAIN'].strip()}/.well-known/openid-configuration",
+        client_id=os.environ["VIVA_MCP_AUTH0_CLIENT_ID"].strip(),
+        client_secret=os.environ["VIVA_MCP_AUTH0_CLIENT_SECRET"].strip(),
+        audience=os.environ["VIVA_MCP_AUTH0_AUDIENCE"].strip(),
+        base_url=os.environ["VIVA_MCP_BASE_URL"].strip(),
+        jwt_signing_key=os.environ["VIVA_MCP_JWT_SIGNING_KEY"].strip(),
+        **AUTH0_PROVIDER_OPTIONS,
     )
 
 
@@ -1361,6 +1509,23 @@ def main() -> None:
     if args.transport != "stdio":
         # Served over HTTP, callers are remote: hosted mode unless explicitly turned off.
         os.environ.setdefault("VIVA_MCP_HOSTED", "1")
+        # Who may call is never left to a default: a server reachable over HTTP must say.
+        auth = (os.getenv("VIVA_MCP_AUTH") or "").strip().lower()
+        if auth not in ("auth0", "none"):
+            raise SystemExit(
+                "viva-mcp: over HTTP, set VIVA_MCP_AUTH=auth0 (callers sign in with a compose-api account) "
+                "or VIVA_MCP_AUTH=none (no sign-in: anyone who can reach the server may call it). "
+                "See deploy/DEPLOY.md."
+            )
+        if auth == "auth0":
+            if os.getenv("COMPOSE_API_TOKEN"):
+                raise SystemExit(
+                    "viva-mcp: COMPOSE_API_TOKEN cannot be combined with VIVA_MCP_AUTH=auth0: each caller "
+                    "acts as their own signed-in account, so unset it."
+                )
+            _install_sign_in(
+                mcp, _auth0_from_env(), (os.getenv("VIVA_MCP_REQUIRED_ROLE") or "").strip() or DEFAULT_REQUIRED_ROLE
+            )
     if _hosted():
         _configure_hosted_logging()
         _install_hosted_middleware(mcp)
@@ -1373,7 +1538,14 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run()
     else:
-        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path)
+        if auth == "none":
+            logger.warning(
+                "VIVA_MCP_AUTH=none: callers do not sign in. Anyone who can reach this server can call it, "
+                "and a caller's bearer token is sent on to compose-api as is. Use it only on a private "
+                "deployment (DEPLOY.md)."
+            )
+        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path,
+                middleware=_http_middleware(auth))
 
 
 if __name__ == "__main__":

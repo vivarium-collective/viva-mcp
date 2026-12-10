@@ -13,18 +13,33 @@ compose-api** so the proxy hop stays on the same network.
 - A single container running `viva-mcp --transport http`, serving the MCP
   **Streamable-HTTP** endpoint at **`/mcp`**.
 - Default port **8000** (override with `VIVA_MCP_PORT` or `$PORT`).
-- No persistent state: restart freely. Its rate limits, run budget and catalog cache live
-  in the process, so run **one replica** (see "Hosted policy").
+- Its rate limits, run budget and catalog cache live in the process, so run **one replica** (see
+  "Hosted policy"). With sign-in on, registered clients and signed-in users' tokens are kept,
+  encrypted, under `FASTMCP_HOME`: put that on a volume so a restart signs nobody out.
+- Over HTTP it will not start until `VIVA_MCP_AUTH` says who may call: `auth0` (sign-in, see
+  [`OAUTH.md`](OAUTH.md)) or `none` (anyone who can reach it).
 
-Public URL shape: **`https://<host>/mcp`**. Production: **`https://compose.cam.uchc.edu/mcp`**.
+Public URL shape: **`https://<host>/mcp`**. Production: **`https://mcp.compose.cam.uchc.edu/mcp`**,
+with sign-in.
 
 ## Production: vxrails, next to compose-api
 
 [`kustomize/vxrails/`](kustomize/vxrails) is what runs in production: a `viva-mcp` namespace
-with one Deployment, a Service, and an Ingress that claims only the `/mcp` path of
-`compose.cam.uchc.edu` (compose-api's own Ingress keeps `/`; ingress-nginx merges the two by
-path, and this Ingress's rate-limit annotations apply to its own path only). The Deployment
-reaches compose-api over its in-cluster Service, `http://api.compose-api-rke.svc.cluster.local:8000`.
+with one Deployment, a Service, a volume claim for the sign-in state, and an Ingress for viva-mcp's
+own hostname, `mcp.compose.cam.uchc.edu`. Sign-in needs a whole origin: OAuth metadata is looked up
+at the host's root, and the sign-in pages' cookies should not share compose-api's origin. The
+Deployment reaches compose-api over its in-cluster Service,
+`http://api.compose-api-rke.svc.cluster.local:8000`. Before the first sign-in deploy, create the
+`viva-mcp-auth` secret ([`OAUTH.md`](OAUTH.md), "Secrets").
+
+**First deploy** (the sign-in release; nothing has been deployed before it), in this order, because
+the pod cannot start without each of these: (1) the Auth0 application, role and rule exist
+([`OAUTH.md`](OAUTH.md), "What we need"); (2) the `viva-mcp-auth` secret is in the `viva-mcp`
+namespace; (3) `mcp.compose.cam.uchc.edu` resolves to the vxrails ingress, so cert-manager can get
+its certificate; (4) the GHCR package `vivarium-collective/viva-mcp` is **public**, because the
+Deployment has no `imagePullSecrets` (if the package page ever shows Private, change it in package
+settings → Change visibility); (5) only then move the vcell-fluxcd pins to the release (below). At startup the server fetches Auth0's configuration, so Auth0 must be reachable from the
+cluster.
 
 Flux applies it from `virtualcell/vcell-fluxcd`
 (`clusters/vxrails/viva-mcp-{source,kustomization}.yaml`), which pins this repo to **one
@@ -47,15 +62,8 @@ force-push `main`: Flux stops syncing if the pinned commit disappears. A release
    `deploy/kustomize/` diff (or "none"), since the pin diff alone doesn't show what deploys.
    Its merge deploys; tag that merge commit `deploy-viva-mcp-X.Y.Z`.
 
-**First deploy only**, in this order: (1) merge and tag `v0.2.0`, so the release workflow pushes
-the image; (2) check that the GHCR package `vivarium-collective/viva-mcp` is **public**, because
-the Deployment has no `imagePullSecrets`: 0.2.0's first push came out public, but if the package
-page ever shows Private, change it in package settings → Change visibility; (3) only then merge
-the `virtualcell/vcell-fluxcd` change that points Flux at this repo, pinned to the `v0.2.0`
-commit.
-
-Check it from outside with any MCP client against `https://compose.cam.uchc.edu/mcp`: the
-`whoami` tool reports `hosted: true`, `token_source`, and compose-api's health.
+Check it from outside with any MCP client against `https://mcp.compose.cam.uchc.edu/mcp`: after
+signing in, the `whoami` tool reports `hosted: true`, `token_source: sign-in`, and compose-api's health.
 
 ## Run it elsewhere
 
@@ -63,8 +71,9 @@ Check it from outside with any MCP client against `https://compose.cam.uchc.edu/
 
 ```bash
 docker build -t viva-mcp .
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e COMPOSE_API_URL=https://compose.cam.uchc.edu \
+  -e VIVA_MCP_AUTH=none \
   viva-mcp
 # -> MCP Streamable-HTTP at http://0.0.0.0:8000/mcp
 ```
@@ -91,6 +100,7 @@ forward to the container's port. Example (Caddy):
 | `VIVA_MCP_HOST` | `0.0.0.0` | Bind host. |
 | `VIVA_MCP_PORT` / `PORT` | `8000` | Listen port. |
 | `VIVA_MCP_PATH` | `/mcp` | URL path of the MCP endpoint. |
+| `VIVA_MCP_AUTH` | *(required over HTTP)* | `auth0`: callers sign in ([`OAUTH.md`](OAUTH.md) lists its settings). `none`: no sign-in. |
 | `COMPOSE_API_TOKEN` | *(unset)* | Optional shared-service-token (see auth tiers). |
 | `VIVA_MCP_PUBLIC_COMPOSE_URL` | `COMPOSE_API_URL` | The compose-api URL put in download links (set it when `COMPOSE_API_URL` is internal). |
 
@@ -109,7 +119,7 @@ off for stdio). Its callers are remote, so:
   nor always for a dataset, so those are bounded by the concurrency cap and the pod's memory
   limit only. A download waits for its slot in the event loop, not in a worker thread, so a
   queue of downloads never holds up other tools.
-- **Anonymous callers run curated public models only.** They can browse everything and use
+- **Anonymous callers run curated public models only** (`VIVA_MCP_AUTH=none`; with sign-in there are none). They can browse everything and use
   `run_biosimulations_project` / `run_biomodel`; uploading their own composite
   (`run_simulation`) needs a compose-api bearer token, which compose-api verifies.
 - **Limits.** These apply to MCP callers only; people using compose-api directly are not
@@ -139,7 +149,7 @@ off for stdio). Its callers are remote, so:
 | `VIVA_MCP_HOSTED` | on for HTTP, off for stdio | The hosted rules above. |
 | `VIVA_MCP_COMPUTE` | `on` | `off` refuses every run tool. |
 | `VIVA_MCP_ANON_RPS` / `VIVA_MCP_ANON_BURST` | `20` / `100` | Requests per second, and burst, shared by all anonymous callers (and tokens compose-api has not accepted). |
-| `VIVA_MCP_RATE_RPS` / `VIVA_MCP_RATE_BURST` | `5` / `30` | Requests per second, and burst, per accepted token. |
+| `VIVA_MCP_RATE_RPS` / `VIVA_MCP_RATE_BURST` | `5` / `30` | Requests per second, and burst, per accepted token, or per signed-in user. |
 | `VIVA_MCP_RUNS_PER_HOUR` / `VIVA_MCP_RUN_BURST` | `60` / `10` | Server-wide budget of compose-api runs (not calls), and burst. |
 | `VIVA_MCP_FETCH_CONCURRENCY` | `2` | Hosted downloads held in memory at once; a call that waits 10 s for one is refused. |
 | `VIVA_MCP_FETCH_MAX_BYTES` | `67108864` | Largest dataset a hosted `fetch_dataset` downloads. |
@@ -152,7 +162,11 @@ would each get their own budget.
 
 ## Auth tiers — how hosted runs are attributed
 
-Token resolution is **per request first**, so one deployment supports all three:
+Tiers 1 and 2 run with `VIVA_MCP_AUTH=none`; tier 3 is `VIVA_MCP_AUTH=auth0`. With `none` the
+server logs a warning at startup, and a request's `Authorization` header must be exactly one
+`Bearer <token>` (RFC 6750, within `MAX_BEARER_LENGTH`): anything else, such as `Basic`, a bare token
+or two headers, is refused with HTTP 400 `invalid_request` rather than run anonymously or sent on to
+compose-api. Token resolution is **per request first**:
 
 1. **Anonymous (default).** No token anywhere → compose-api runs anonymously
    (public). Zero onboarding; all runs public and share the anonymous quota. On a
@@ -167,39 +181,32 @@ Token resolution is **per request first**, so one deployment supports all three:
    its own acts as that account, so it can upload composites and cancel runs that account may
    cancel. The server logs a warning at startup when it is set on a hosted server; never set
    it on a public one.
-3. **Per-user OAuth (follow-on).** claude.ai supports per-user auth via **OAuth 2.0
-   authorization-code + PKCE** (members click *Connect* and sign in; redirect
-   `https://claude.ai/api/mcp/auth_callback`; `client_credentials` is not supported).
-   The 0.1.1 per-request passthrough already forwards whatever bearer the request
-   carries — but to make that bearer a *per-user* token this server must advertise
-   **OAuth resource-server metadata pointing at compose-api's Auth0** (so Claude's
-   login yields an Auth0 token for this MCP resource, an audience compose-api must also
-   accept: see OAUTH.md) and Claude's client must
-   be registered (published-client CIMD, DCR, or a registered app). That is a
-   FastMCP remote-auth config + an Auth0 app registration — **scope it with the
-   compose-api/Auth0 owners**, it is not just the header read. Full wiring + the
-   exact Auth0 ask-list: [`OAUTH.md`](OAUTH.md).
+3. **Sign-in (`VIVA_MCP_AUTH=auth0`), production.** Each caller signs in to compose-api's Auth0
+   tenant through viva-mcp, which is an OAuth proxy, and must hold the `viva-mcp-user` role. Runs
+   go under the caller's own account. viva-mcp calls compose-api with an Auth0 token it obtained
+   for the caller and never forwards the token the caller sent. No anonymous access. Settings,
+   secrets and what Auth0 and IT provide: [`OAUTH.md`](OAUTH.md).
 
-Recommended rollout: launch **anonymous** (or a shared static token for a private
-pilot) to validate end-to-end — both ship today. Then add **per-user OAuth** as a
-follow-on once the Auth0 resource-server wiring is in place. Tiers 1–2 need no
-redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
+Tiers 1 and 2 forward a caller's bearer header to compose-api as is. That is right for a private
+deployment, but the MCP specification forbids a public server to do it. A public deployment uses
+tier 3.
 
 ## Health & observability
 
 - The MCP endpoint is at `/mcp`; a TCP/HTTP liveness check on the listen port is
   sufficient for a load balancer.
 - Deeper check: an MCP client calling the **`whoami`** tool returns `base_url`,
-  `token_source` (`anonymous` | `env` | `request`), the resolved principal, and
+  `token_source` (`anonymous` | `env` | `request` | `sign-in`), the resolved principal, and
   compose-api health — useful to confirm auth wiring from the outside.
 
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.3.0**
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.4.0**
 (0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
-fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations).
+fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
+with a compose-api account and the `viva-mcp-user` role, and `VIVA_MCP_AUTH` required over HTTP).
 
 ## Listing it
 
