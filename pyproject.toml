@@ -1,12 +1,12 @@
 [project]
 name = "viva-mcp"
 version = "0.3.0"
-description = "An MCP server fronting compose-api: run process-bigraph composites (run/status/fetch) from any MCP client without a local Workbench."
+description = "Multiscale biology simulation for Claude: run SBML/BioModels, process-bigraph composites, and cell/spatial models over MCP (fronts the compose-api service)."
 license = "Apache-2.0"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Vivarium Collective" }]
-keywords = ["mcp", "process-bigraph", "compose-api", "simulation", "systems-biology"]
+keywords = ["mcp", "claude", "systems-biology", "sbml", "biomodels", "biosimulations", "process-bigraph", "cellular-potts", "fba", "simulation", "multiscale"]
 dependencies = [
     # Floors are the versions the suite and the live probes ran against. The hosted
     # policy subclasses FastMCP's rate-limit middleware, whose internals change in 5.
