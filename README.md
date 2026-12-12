@@ -116,6 +116,15 @@ claude mcp add viva-mcp -- viva-mcp
 Every tool carries MCP annotations: discovery and status tools are `readOnlyHint`,
 `run_*` create runs (public when anonymous), and `cancel_simulation` is destructive.
 
+### Using viva in a Claude cloud session
+
+A Claude cloud session only reaches allow-listed domains, so `compose.cam.uchc.edu`
+is blocked by default — `whoami` returns a `health_error` naming the host. To use the
+hosted service, add `compose.cam.uchc.edu` to the allowed domains: on a paid individual
+plan under **claude.ai → Settings → Capabilities**; on Team/Enterprise an admin does it
+under **Organization settings → Capabilities**. No network at all? Use **viva-local**
+(`vivarium-workbench mcp`), which runs simulations locally with no outbound calls.
+
 ### Hosted (HTTP) transport
 
 For remote MCP clients that connect over a fixed URL (e.g. **claude.ai Chat**), run
