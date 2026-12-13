@@ -29,54 +29,73 @@ adapter is trivially extensible — each tool is ~10 lines wrapping one
 `ComposeSession` method); it's blocked because **there is no backend method to
 wrap.**
 
-## The target architecture: one contract, two adapters
+## Guiding principle: consolidate onto what already exists — don't add a layer
 
-The end state is **not** two hand-maintained tool surfaces. It is:
+This convergence **adds as little new code as possible**. There is already a single
+source of truth for the hard parts, and the design reuses it rather than wrapping it:
+
+- **The logic** — study audit / verdict / status, rigor, report-linter, the
+  discovery cycle — is already **one library**, `discovery_engine.*`, consumed
+  in-process by viva-local. We do **not** reimplement it per backend; we *host the
+  same library* so both connectors delegate to it.
+- **The study shape** is already **one schema**, `viva-template`'s
+  `.pbg/schemas/{study,investigation}.schema.json`. The hosted document store reuses
+  it verbatim; "studies-as-documents" is the *same* `study.yaml` document, stored
+  server-side instead of on disk.
+- **The tool registry** already exists on viva-local — `mcp_server.TOOLS`
+  (`name → (impl, description)`) + `call_tool` + `build_mcp`, with a uniform
+  `tool_<name>(backend, **params) -> dict` convention. We *extend* that, not replace it.
+- **Parameter schemas** already *project* from the type system (`to_json_schema`,
+  shipped for composite params + component cards), so they are generated, not
+  hand-written — no second copy to maintain.
+
+So the only genuinely new code is at the one place a backend **lacks** a capability
+(compose-api has no study storage/routes today), and even there the *logic* is reused.
+
+## The target architecture: one engine, delegated two ways
+
+The end state is **not** two hand-maintained tool surfaces, and **not** a new
+abstraction package. It is both connectors **delegating to the one existing
+`discovery_engine` + the one existing study schema**, differing only in *where the
+engine reads from*:
 
 ```
-                 ┌──────────────────────────────┐
-                 │  tool CONTRACT (declared once)│   name · params (JSON Schema,
-                 │  — a light, backend-free pkg  │   projected via to_json_schema)
-                 └───────────────┬──────────────┘   · description · return shape
-                        ┌────────┴────────┐
-                        ▼                 ▼
-               LocalAdapter        ComposeAdapter
-          (workspace files +      (compose-api over
-           discovery_engine        HTTP; ComposeSession)
-           in-process)
-                        ▼                 ▼
-                  viva-local          viva-mcp
+            discovery_engine (ONE library) · .pbg/schemas (ONE study shape)
+                        ▲                                 ▲
+          in-process    │                                 │   over HTTP
+          (reads a      │                                 │   (reads the compose-api
+           workspace    │                                 │    document store)
+           on disk)     │                                 │
+                  viva-local  ─── same tool names/shapes ───  viva-mcp
 ```
 
-- **Contract** = the tool's *name, parameters, description, and return shape*,
-  declared once in a **light, dependency-free package** both connectors import.
-  Parameter schemas are the `to_json_schema` projection of the type system — the
-  same projection discipline already shipped for composite params and component
-  cards (so tool schemas are *generated*, not hand-written, on both connectors).
-- **Adapter** = the binding of a contract to a backend. `LocalAdapter` reads
-  workspace files + calls `discovery_engine` in-process (today's viva-local).
-  `ComposeAdapter` calls compose-api (today's viva-mcp).
+- **viva-local** calls `discovery_engine` in-process against workspace files (today).
+- **viva-mcp** calls the *same* `discovery_engine`, hosted behind compose-api, over
+  HTTP (the parity goal).
 
-The seam **half-exists already** on viva-local: `mcp_server.TOOLS`
-(`name → (impl, description)`) + `call_tool` + `build_mcp` is a transport-agnostic
-registry with a uniform `tool_<name>(backend, **params) -> dict` convention. What's
-missing is (a) a *shared* home for the contract metadata (viva-mcp re-declares its
-tools from scratch, sharing none of it), and (b) a *backend protocol* the
-implementations can swap (today viva-local's first arg *is* a local path — there is
-no abstraction).
+The seam **half-exists already** on viva-local (the `TOOLS` registry + the uniform
+`tool_<name>(backend, **params) -> dict` convention). What's missing is only (a) the
+hosted *backend* for the engine to read from (compose-api's document store, below),
+and (b) a thin *store* seam so the engine functions accept a store rather than a
+`Path`. A shared tool-metadata module, *if* it earns its keep, is a few lines of data
+extracted from the existing `TOOLS` registry — not a new framework.
 
 ## Two tiers — different readiness
 
-### Tier 1 — composite-run (convergeable NOW, connector lane)
+### Tier 1 — composite-run (low-value dedup; do only if it pays for itself)
 
 `whoami · catalog · list_simulators · run_simulation · simulation_status ·
 fetch_results · list_simulations · …` are implemented by **both** backends already
 (viva-local via `explorer_data`/`composite_runs`; viva-mcp via `ComposeSession`).
 
-**Work:** factor a shared contract module for these tools; bind it to each backend.
-No backend change. This removes the real duplication on the shared half **and
-establishes the contract pattern** that tier 2 plugs into. ~1 new light package +
-a refactor of viva-mcp to consume it (viva-local follows).
+The overlap is ~10 *thin* tool functions whose bodies are genuinely different (local
+libs vs `ComposeSession`) — only the **names + descriptions + param schemas** are
+duplicated. Consolidating that shared metadata means **extracting a few lines of data
+from viva-local's existing `TOOLS` registry** into a place viva-mcp can read — not a
+new framework. **Weigh it honestly:** the duplication is small and the two bodies must
+stay backend-specific regardless, so this is a *minor* dedup, not the prize. Do it only
+if the metadata genuinely drifts in practice; otherwise leave the thin wrappers alone
+and spend the effort on tier 2. **The prize is reuse, not a new abstraction.**
 
 ### Tier 2 — studies-as-documents (backend-FIRST, compose-api lane)
 
@@ -105,26 +124,32 @@ This is the long pole, and it is **compose-api backend work**, not connector wor
 
 ## Phasing + ownership
 
-| Phase | What | Lane |
-|---|---|---|
-| **P1** | Shared tool-contract package (tier-1 composite-run); viva-mcp consumes it | connector (this lane) |
-| **P2** | `discovery_engine` **I/O seam** — the functions take a *store*, not a `Path` | engine (discovery-engine lane) |
-| **P3** | compose-api **studies-as-documents** store + REST routes + hosted engine | **compose-api backend** (hosted team / Alex Patrie) — the long pole |
-| **P4** | Regenerate `compose_api_client`; viva-mcp study tools as `ComposeAdapter` wrappers on the shared contract | connector (this lane) |
+The parity path is P1→P2→P3 — all **reuse** of the existing engine + schema. The
+composite-run dedup is an *optional* aside, not on the critical path.
 
-## Why this is tractable
+| Phase | What | New code? | Lane |
+|---|---|---|---|
+| **P1** | `discovery_engine` **store seam** — the cycle/load/apply functions accept a *store* interface, not a `Path`. (Refactor of existing code; the local filesystem becomes one `LocalStore` impl.) | small (a seam over existing logic) | engine (discovery-engine lane) |
+| **P2** | compose-api **studies-as-documents**: a document store keyed by the *existing* `.pbg/schemas` shape + REST routes that run the *hosted* `discovery_engine` against it | the real work, but *logic reused* | **compose-api backend** (hosted team / Alex Patrie) — the long pole |
+| **P3** | Regenerate `compose_api_client`; viva-mcp study tools = thin `ComposeSession` wrappers (the pattern viva-mcp already uses) | minimal (~10 lines/tool) | connector (this lane) |
+| **(opt)** | Consolidate the duplicated composite-run tool *metadata* out of viva-local's `TOOLS` registry, if it drifts in practice | a few lines of data | connector (this lane) |
 
-- The **engine logic already exists** as a reusable library — P3 is "stand up a
-  document store + REST routes + wire the existing engine," not reinvention.
+## Why this is tractable — because it's reuse, not new building
+
+- The **engine logic already exists** as a reusable library — **P2** is "stand up a
+  document store + REST routes + wire the *existing* engine," not reinvention.
 - The **study schema already exists** (`viva-template` `.pbg/schemas/`) — the
-  document store reuses it.
+  document store reuses it verbatim.
 - The **connector seam already half-exists** (viva-local's `TOOLS` registry + the
-  uniform `tool_<name>(backend, **params) -> dict` convention) — P1/P4 extend it.
-- The **projection discipline** (`to_json_schema`) means the shared contract's
-  parameter schemas are *generated from the type system*, so both connectors stay in
-  step without hand-maintenance.
+  uniform `tool_<name>(backend, **params) -> dict` convention) — **P1/P3** extend it;
+  viva-mcp's study tools (P3) are the thin `ComposeSession` wrapper it already uses.
+- The **projection discipline** (`to_json_schema`) means parameter schemas are
+  *generated from the type system*, so both connectors stay in step with **no second
+  copy to hand-maintain**.
 
-The decisive dependency: **P3 (the compose-api substrate) is the gate** for hosted
-study/investigation/discovery parity. Until it lands, the hosted connector can only
-converge the composite-run tier (P1). The connector is ready; the backend is the
-long pole.
+The decisive dependency: **P2 (the compose-api substrate) is the gate** for hosted
+study/investigation/discovery parity. Until it lands, the hosted connector stays
+composite-run only. The connector is ready and the engine is reusable; the backend is
+the long pole. **No new framework is introduced along the way — the convergence is
+both connectors consolidating onto the one engine + the one schema that already
+exist.**
