@@ -287,6 +287,27 @@ def _public_text(text: str) -> str:
     return text.replace(internal, _public_url()) if internal else text
 
 
+def _reach_hint(err_text: str) -> str:
+    """``err_text`` plus actionable guidance when a compose-api call could not
+    connect. A Claude cloud session only reaches allow-listed domains, so
+    compose-api is blocked by default and the raw error is an opaque proxy 403 /
+    "check the connection"; name the host, the allow-list fix, and the offline
+    viva-local fallback so Claude can relay a real next step instead of a dead end."""
+    base = _public_url()
+    host = base.split("://", 1)[-1].split("/", 1)[0]
+    if _hosted():
+        # Hosted server: the caller does not control our network — don't suggest
+        # a client-side allow-list; just name what we could not reach.
+        return f"{_public_text(err_text)} — the service could not reach {base}."
+    return (
+        f"{_public_text(err_text)} — cannot reach {base}. If you are in a Claude "
+        f"cloud session, this host may be blocked by the network allow-list: add "
+        f"'{host}' to the allowed domains (claude.ai > Settings > Capabilities; on "
+        "Team/Enterprise, ask an admin). Offline alternative: viva-local "
+        "(`vivarium-workbench mcp`), which runs simulations locally with no network."
+    )
+
+
 class _RunCharge:
     """What one run-tool call owes the hosted run budget; the hosted policy sets one per call."""
 
@@ -442,7 +463,10 @@ def whoami() -> dict:
         try:
             out["health"] = _jsonable(s.health())
         except Exception as e:
-            out["health_error"] = _public_text(str(e))
+            # A failed health check means the caller couldn't reach compose-api at
+            # all — the opaque proxy-403 a Claude cloud session hits. Give the real
+            # next step (allow-list the host, or use viva-local offline).
+            out["health_error"] = _reach_hint(str(e))
         return out
 
 

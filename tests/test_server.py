@@ -408,3 +408,25 @@ def test_session_anonymous_when_no_token(monkeypatch):
     captured = _record_session_token(monkeypatch)
     _REAL_SESSION()
     assert captured["token"] is None
+
+
+def test_reach_hint_names_host_and_offline_fallback(monkeypatch):
+    # stdio (non-hosted): a blocked host should get actionable guidance — the
+    # host to allow-list and the viva-local offline fallback (the Claude
+    # cloud-session dead-end this fixes).
+    monkeypatch.setattr(server, "_hosted", lambda: False)
+    monkeypatch.setattr(server, "_public_url", lambda: "https://compose.cam.uchc.edu")
+    msg = server._reach_hint("Connection refused")
+    assert "compose.cam.uchc.edu" in msg
+    assert "Capabilities" in msg
+    assert "viva-local" in msg
+
+
+def test_reach_hint_hosted_does_not_suggest_client_allowlist(monkeypatch):
+    # hosted: the caller doesn't control our network, so don't tell them to
+    # allow-list a host — just name what we couldn't reach.
+    monkeypatch.setattr(server, "_hosted", lambda: True)
+    monkeypatch.setattr(server, "_public_url", lambda: "https://compose.cam.uchc.edu")
+    msg = server._reach_hint("Connection refused")
+    assert "compose.cam.uchc.edu" in msg
+    assert "Capabilities" not in msg
