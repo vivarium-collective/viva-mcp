@@ -157,13 +157,32 @@ Good to know
 : Needs a compose-api account, which you can't connect from Claude yet. Without one it fails with a
   [message about signing in](../troubleshooting.md#a-message-about-signing-in-again).
 
+### `change_simulation_visibility`
+
+{bdg-warning}`Needs an account`
+
+What it does
+: Makes one of your runs **public**, so anyone can read it and its results come with a download
+  link, or **private** again, so only you can.
+
+You can give
+: The simulation id, and `public` or `private`.
+
+Ask
+: *"Make run 14377 public so I can share it."*
+
+Good to know
+: Only the account that started a run can change it, and a run started without an account is
+  always public. Runs started together by one comparison (one published model run with several
+  simulators) change together. Making a run public lets anyone read it, so the connector tells Claude to ask you first.
+
 ## Results
 
 ### `fetch_results`
 
 What it does
 : A finished run's results: every file listed with its size, the smallest files' text (up to
-  {{ inline }} in all), and a download link to everything as a `.zip`.
+  {{ inline }} in all), and, for a public run, a download link to everything as a `.zip`.
 
 You can give
 : The simulation id; optionally, the names of the files you want.
@@ -216,10 +235,30 @@ Ask
 ### `fetch_dataset`
 
 What it does
-: One dataset: its text if it's up to {{ inline }}, otherwise its size; a download link either way.
+: One dataset: its text if it's up to {{ inline }}, otherwise its size; a download link if its run is
+  public.
 
 Ask
 : *"Fetch the first dataset of run 14377."*
+
+### `visualize_run`
+
+{bdg-secondary}`Prototype`
+
+What it does
+: Plays a finished spatial run (a two-dimensional field over time, such as a cell or
+  reaction-diffusion model's lattice) as a small movie in the chat, with play, pause and a slider.
+  It can also play a labelled synthetic example, to show the player without a run.
+
+You can give
+: The simulation id, or ask for the example; optionally which field, and at most how many frames.
+
+Ask
+: *"Show run 14390's field as a movie."* or *"Show me the example field movie."*
+
+Good to know
+: Only lattice fields can be played so far. The player shows only in Claude apps that display
+  interactive connector content; elsewhere Claude gets the frames as data.
 
 ## Your own model
 

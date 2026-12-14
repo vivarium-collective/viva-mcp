@@ -17,7 +17,14 @@ extensions = [
 myst_enable_extensions = ["colon_fence", "deflist", "substitution"]
 myst_heading_anchors = 3
 source_suffix = {".md": "markdown"}
-exclude_patterns = ["_build", "_snippets"]
+# Maintainers' design documents share docs/ with the guide but aren't pages of it: list each one here,
+# so a new one fails the -W build until someone decides where it belongs.
+exclude_patterns = [
+    "_build",
+    "_snippets",
+    "compose-api-study-endpoints-spec.md",
+    "connector-convergence-and-hosted-parity.md",
+]
 
 html_theme = "pydata_sphinx_theme"
 html_title = "viva-mcp user guide"

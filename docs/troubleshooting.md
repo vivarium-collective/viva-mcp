@@ -146,6 +146,17 @@ and this session cannot be renewed; sign in again…"*, mentioning `auth0_domain
 need to change anything. It means cancelling needs a compose-api account, which you can't connect from
 Claude yet ([Check on a run](guides/check-on-a-run.md#stopping-a-run)).
 
+### Changing whether a run is public
+
+```{code-block} text
+:class: viva-message
+
+changing a run's visibility needs a compose-api account, and only the run's owner may change it; a run submitted without one is always public
+```
+
+Only the account that started a run can make it public or private. A run started without an
+account is public and stays public.
+
 ### Results came back without the numbers
 
 The tables of numbers are usually larger than the {{ inline }} the connector passes into a chat, so
@@ -200,12 +211,12 @@ run 14379's results have no CSV table; fetch_results lists its files
 ```{code-block} text
 :class: viva-message
 
-'results.csv' is too large for this server to read (90000000 bytes); use the download link from fetch_results
+'results.csv' is too large for this server to read (90000000 bytes); fetch_results gives its download link when the run is public
 ```
 
 The run produced no table, an empty one, or one too large for the connector to read (over
-{{ dataset_max }}). Ask Claude which files the run produced, and use the download link for the
-whole set.
+{{ dataset_max }}). Ask Claude which files the run produced. If the run is public, use its download
+link for the whole set.
 
 ```{code-block} text
 :class: viva-message
@@ -234,6 +245,17 @@ run 14379's results are not a readable archive
 The run's files aren't in a form the connector can read. Use the download link to look at them
 yourself, and report the simulation id on the
 [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
+
+### Playing a run as a movie
+
+```{code-block} text
+:class: viva-message
+
+pass a `simulation_id` (a finished spatial-field run) to visualize, or `demo=True` for a labeled synthetic lattice-field preview of the player.
+```
+
+Claude asked for a movie without saying which run. Give it the simulation id of a finished spatial
+run, or ask for the example.
 
 ### Busy fetching
 
