@@ -205,7 +205,9 @@ and adds the `visualize_run` MCP Apps prototype and tool annotations.
 caller's runs are private unless a `run_*` call passes `visibility="public"`
 (`change_simulation_visibility` changes it later), and only a public run's results get a
 download link. The access log keeps each request's path, not its query string, where the
-sign-in callback carries its authorization code.
+sign-in callback carries its authorization code. compose-api's reason for a refusal (such as a
+404 or 409: which run; why it can't be cancelled or changed) is passed on to the caller, and a
+caller without an account is told it needs one.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an

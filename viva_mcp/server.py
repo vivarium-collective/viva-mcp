@@ -42,6 +42,7 @@ from fastmcp.apps import AppConfig, ResourceCSP
 from pydantic import Field
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import require_roles
+from fastmcp.server.auth.redirect_validation import DEFAULT_LOCALHOST_PATTERNS
 from fastmcp.server.middleware import AuthMiddleware, Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
 from fastmcp.server.middleware.rate_limiting import (
@@ -55,7 +56,7 @@ try:  # attrs ships with compose-api-client; used for generic serialization
 except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
-from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
+from compose_api_client.ext import ApiError, AuthError, BadRequest, ComposeSession, UncertainOutcomeError
 from starlette.middleware import Middleware as HTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -88,8 +89,17 @@ AUTH0_SETTINGS = (
 #: outlives one access token (without it the proxy can only send the person to sign in again). The
 #: ``resource`` parameter is not forwarded: Auth0 picks the token's audience from ``audience``, and with
 #: its resource-parameter profile on it would take this server's URL as the audience instead, a token
-#: compose-api refuses.
-AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {"required_scopes": ["openid", "offline_access"], "forward_resource": False}
+#: compose-api refuses. Only Claude's connector callback and loopback addresses may receive a sign-in;
+#: any other redirect URI is refused at registration and again at sign-in, for every client (registered,
+#: CIMD, or one sending the Auth0 client_id, which FastMCP accepts without registering).
+#: Per https://claude.com/docs/connectors/building/authentication, the hosted Claude apps (web, Desktop,
+#: mobile, Cowork) use exactly CLAUDE_REDIRECT_URI, and Claude Code a loopback redirect on any port.
+CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {
+    "required_scopes": ["openid", "offline_access"],
+    "forward_resource": False,
+    "allowed_client_redirect_uris": [CLAUDE_REDIRECT_URI, *DEFAULT_LOCALHOST_PATTERNS],
+}
 
 #: Tools that start computation on compose-api: gated by the kill switch and the global run budget.
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
@@ -896,7 +906,10 @@ def list_simulations(limit: int = 20, mine: bool = False, status: str | None = N
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": True})
 def cancel_simulation(simulation_id: int) -> dict:
-    """Cancel a running simulation."""
+    """Cancel a running simulation: one the caller started, or one started without an account.
+
+    Needs a compose-api account; compose-api refuses a cancel without one.
+    """
     with _session() as s:
         return {"simulation_id": simulation_id, "result": _jsonable(s.cancel_simulation(simulation_id))}
 
@@ -1227,13 +1240,24 @@ def _printable(text: str) -> str:
     return shown if len(shown) <= _MAX_REJECTION_CHARS else shown[: _MAX_REJECTION_CHARS - 1] + "…"
 
 
-def _rejection_lines(e: BadRequest) -> list[str]:
-    """What compose-api said was wrong with a request it rejected (400/422), by the rule of its CLI:
-    its own string ``detail``, or an invalid document's ``message`` and first ``violations``. No
-    other response text is shown."""
+#: What a caller without a compose-api account is told when compose-api refuses it (HTTP 401).
+NEEDS_AN_ACCOUNT = (
+    "this needs a compose-api account (compose-api answered HTTP 401): sign in to the connector, or, "
+    "running viva-mcp yourself, set COMPOSE_API_TOKEN"
+)
+
+
+def _rejection_lines(e: ApiError) -> list[str]:
+    """Why compose-api refused a request (a 4xx it answered itself), by the rule of its CLI: its own
+    string ``detail`` (for a 404, which run; for a 409, what conflicts), or an invalid document's
+    ``message`` and first ``violations``. No other response text is shown, and nothing from a 5xx,
+    whose detail can carry the cluster's own errors. (A 401 or 403 is not an ``ApiError``: the client
+    keeps no reason for it.)"""
+    if not 400 <= e.status_code < 500:
+        return []
     if e.api_message is not None:
         return [_printable(e.api_message)]
-    if not isinstance(e.detail, dict):
+    if not isinstance(e, BadRequest) or not isinstance(e.detail, dict):
         return []
     lines = [e.detail["message"]] if isinstance(e.detail.get("message"), str) else []
     for violation in e.violations[:_MAX_REJECTION_LINES]:
@@ -1246,9 +1270,11 @@ class _CallerFacingErrors(Middleware):
 
     FastMCP reports a tool's exception as ``ToolError(f"Error calling tool ...: {e}") from e``, and
     the client keeps response text out of ``str(e)``, so without this a caller sees only "rejected
-    the request as invalid (HTTP 400)" and cannot tell what to change: compose-api's reasons are
-    added. The compose-api address this server uses (in-cluster, when hosted) is replaced by the
-    public one.
+    the request as invalid (HTTP 400)" or "nothing was found at … (HTTP 404)" and cannot tell what
+    to change: compose-api's reasons for a refusal are added. A caller without an account whom
+    compose-api refuses (401) is told it needs one, not the client's advice to check a CLI profile's
+    sign-in settings, which it has none of. The compose-api address this server uses (in-cluster,
+    when hosted) is replaced by the public one.
     """
 
     async def on_call_tool(self, context, call_next):
@@ -1256,7 +1282,9 @@ class _CallerFacingErrors(Middleware):
             return await call_next(context)
         except ToolError as e:
             cause = e.__cause__
-            lines = _rejection_lines(cause) if isinstance(cause, BadRequest) else []
+            if isinstance(cause, AuthError) and not _has_identity():
+                raise ToolError(f"Error calling tool {context.message.name!r}: {NEEDS_AN_ACCOUNT}") from cause
+            lines = _rejection_lines(cause) if isinstance(cause, ApiError) else []
             message = _public_text("\n".join([str(e), *(f"- {line}" for line in lines)]))
             if message == str(e):
                 raise

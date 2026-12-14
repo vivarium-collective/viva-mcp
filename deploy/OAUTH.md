@@ -37,6 +37,15 @@ Claude (Connect)
 - **Consent screen on.** FastMCP shows its own consent page before Auth0, so another site cannot
   use viva-mcp's Auth0 application to get a token silently (the confused-deputy problem a
   proxy has).
+- **Only Claude and local clients receive a sign-in.** A sign-in goes only to Claude's callback
+  (`https://claude.ai/api/mcp/auth_callback`, used by claude.ai, Desktop, mobile and Cowork) or
+  to `localhost` / `127.0.0.1` on any port (Claude Code, MCP Inspector). Any other redirect URI
+  is refused at registration and again at sign-in, for every client: registered ones, ones that
+  publish a metadata document (CIMD), and ones that send viva-mcp's Auth0 client ID without
+  registering. A client may then use any of these allowed addresses, not only the ones it
+  registered (FastMCP's behaviour once patterns are set); a code can still only reach Claude or
+  the person's own machine. Another web client, or a desktop app with its own URL scheme, needs
+  its callback added to `AUTH0_PROVIDER_OPTIONS` in `viva_mcp/server.py`.
 
 ## Settings
 

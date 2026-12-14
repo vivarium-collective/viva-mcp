@@ -21,6 +21,7 @@ import time
 import anyio
 import httpx
 from compose_api_client.ext import AuthError, NetworkError, NotFound, UncertainOutcomeError
+from fastmcp.exceptions import ToolError
 from fastmcp.utilities.tests import asgi_client, asgi_server
 
 from viva_mcp import server
@@ -122,6 +123,10 @@ class _Compose:
         # GET /simulations/{id}: compose-api always answers a run's visibility; run 6 is private.
         _Compose.calls.append(("simulation", simulation_id))
         return SimpleNamespace(simulation_id=simulation_id, visibility="private" if simulation_id == 6 else "public")
+
+    def cancel_simulation(self, simulation_id):
+        _Compose.calls.append(("cancel_simulation", simulation_id, self.token))
+        return {"simulation_id": simulation_id, "status": "cancelled"}
 
     def change_simulation_visibility(self, simulation_id, visibility):
         _Compose.calls.append(("change_simulation_visibility", simulation_id, visibility, self.token))
@@ -299,6 +304,98 @@ async def test_change_simulation_visibility_as_the_caller():
 
 #: compose-api's own refusal of an anonymous private run (compose_api/authorization.py, ownership_at_submit).
 PRIVATE_NEEDS_SIGN_IN = "A private run needs a signed-in submitter: sign in, or submit it public"
+
+
+async def test_compose_apis_reasons_for_a_refusal_reach_the_caller_through_the_real_client(monkeypatch):
+    """Falsifies, with the real compose-api client (only the HTTP transport is fake): a 404 or 409 reaches
+    the caller as the route and status only, without compose-api's reason (which run or dataset; why it
+    can't be cancelled or changed); a reason is shown unescaped, or a non-string detail breaks the
+    error; or text compose-api didn't write (a proxy's page) or a 5xx's detail (the cluster's own error,
+    from a read; a failed cancel becomes the client's uncertain-outcome error instead) is shown."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path, method = request.url.path, request.method
+        if method == "GET" and path == "/simulations/99":
+            return httpx.Response(404, json={"detail": "Simulation with id 99 not found."})
+        if method == "GET" and path == "/simulations/98":
+            return httpx.Response(404, text="<html>ingress: no route to <b>upstream</b></html>")
+        if method == "GET" and path == "/simulations/96":
+            return httpx.Response(404, json={"detail": "Simulation 96\x1b[31m not found\n- injected line"})
+        if method == "GET" and path == "/datasets/0b8e2f6a-2c1d-4e7b-9a55-3f1d2c4b6a01":
+            return httpx.Response(404, json={"detail": "Dataset 0b8e2f6a-2c1d-4e7b-9a55-3f1d2c4b6a01 not found."})
+        if method == "PATCH" and path == "/simulations/8":
+            return httpx.Response(409, json={"detail": {"message": "structured", "code": 7}})
+        if method == "GET" and path == "/simulations/97":
+            return httpx.Response(500, json={"detail": "database at 10.0.0.8 refused the connection"})
+        if method == "DELETE" and path == "/simulations/5":
+            return httpx.Response(409, json={"detail": "Simulation 5 has already finished (completed)."})
+        if method == "DELETE" and path == "/simulations/4":
+            return httpx.Response(502, json={"detail": "sbatch: error: slurmctld at 10.0.0.7 unreachable"})
+        if method == "PATCH" and path == "/simulations/6":
+            return httpx.Response(409, json={"detail": "Simulation 6 is compared with runs you may not change: 7"})
+        return httpx.Response(500)
+
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=httpx.MockTransport(answer)))
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        async def refusal(tool: str, args: dict) -> str:
+            with pytest.raises(ToolError) as refused:
+                await c.call_tool(tool, args)
+            return str(refused.value)
+
+        absent = await refusal("simulation_detail", {"simulation_id": 99})
+        absent_results = await refusal("fetch_results", {"simulation_id": 99})
+        proxy_page = await refusal("simulation_detail", {"simulation_id": 98})
+        finished = await refusal("cancel_simulation", {"simulation_id": 5})
+        cluster = await refusal("cancel_simulation", {"simulation_id": 4})
+        failed_read = await refusal("simulation_detail", {"simulation_id": 97})
+        escaped = await refusal("simulation_detail", {"simulation_id": 96})
+        dataset = await refusal("fetch_dataset", {"dataset_id": "0b8e2f6a-2c1d-4e7b-9a55-3f1d2c4b6a01"})
+        structured = await refusal("change_simulation_visibility", {"simulation_id": 8, "visibility": "public"})
+        compared = await refusal("change_simulation_visibility", {"simulation_id": 6, "visibility": "public"})
+
+    for message in (absent, absent_results):
+        assert "(HTTP 404)" in message and "- Simulation with id 99 not found." in message
+    assert "(HTTP 404)" in proxy_page and "ingress" not in proxy_page and "<" not in proxy_page
+    assert "HTTP 409" in finished and "- Simulation 5 has already finished (completed)." in finished
+    assert "- Simulation 6 is compared with runs you may not change: 7" in compared
+    assert "HTTP 502" in cluster and "slurmctld" not in cluster and "10.0.0.7" not in cluster
+    assert "HTTP 500" in failed_read and "10.0.0.8" not in failed_read  # a 5xx's detail is never shown
+    assert "\x1b" not in escaped and "\n- injected line" not in escaped and "Simulation 96" in escaped
+    assert "- Dataset 0b8e2f6a-2c1d-4e7b-9a55-3f1d2c4b6a01 not found." in dataset
+    assert "HTTP 409" in structured and "structured" not in structured  # only a string detail is shown
+
+
+async def test_a_caller_without_an_account_is_told_it_needs_one(monkeypatch):
+    """Falsifies, with the real compose-api client: compose-api's 401 to a caller without an account
+    (cancelling; listing their own runs) reaches it as the client's advice to check a CLI profile's
+    sign-in settings, which a connector caller has none of; or a caller with a token whom compose-api
+    rejects is told it has no account (its token is what was rejected)."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("authorization") == "Bearer good-token":
+            return httpx.Response(202, json={"simulation_id": 5, "status": "cancelled"})
+        return httpx.Response(401, json={"detail": "needs a signed-in caller"}, headers={"WWW-Authenticate": "Bearer"})
+
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=httpx.MockTransport(answer)))
+    refused = []
+    async with asgi_client(server.mcp) as c:
+        for tool, args in (("cancel_simulation", {"simulation_id": 5}), ("list_simulations", {"mine": True})):
+            with pytest.raises(ToolError) as e:
+                await c.call_tool(tool, args)
+            refused.append(str(e.value))
+    for message in refused:
+        assert server.NEEDS_AN_ACCOUNT in message
+        assert "credentials" not in message and "profile" not in message and "auth0_domain" not in message
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer stale-token"}) as c:
+        with pytest.raises(ToolError) as e:
+            await c.call_tool("list_simulations", {"mine": True})
+    assert "rejected this session's credentials" in str(e.value) and server.NEEDS_AN_ACCOUNT not in str(e.value)
 
 
 async def test_visibility_reaches_compose_api_through_the_real_client(monkeypatch):
