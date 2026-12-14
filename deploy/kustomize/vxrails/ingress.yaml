@@ -1,6 +1,6 @@
-# Only the /mcp path of compose.cam.uchc.edu: compose-api's own Ingress (namespace compose-api-rke)
-# keeps "/" and everything else. ingress-nginx merges Ingresses for one host by path, and these
-# annotations apply to this path's location only.
+# viva-mcp's own hostname. Sign-in needs the whole origin: OAuth metadata (RFC 8414, RFC 9728) is
+# looked up at the host's root, and the sign-in pages set cookies that should not share compose-api's
+# origin. The name and its DNS record come from UConn Health IT (deploy/OAUTH.md, "What we need").
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -21,18 +21,14 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-body-size: "2m"
 spec:
   ingressClassName: nginx
-  # With a tls section ingress-nginx redirects HTTP to HTTPS for this path. compose-api's Ingress
-  # also has one for this host; "if more than one Ingress contains a TLS section for the same host,
-  # the oldest rule wins" (ingress-nginx, how-it-works), so the certificate compose-api users get is
-  # unchanged. This one is the fallback if that Ingress ever goes away.
   tls:
-    - hosts: [compose.cam.uchc.edu]
+    - hosts: [mcp.compose.cam.uchc.edu]
       secretName: viva-mcp-tls
   rules:
-    - host: compose.cam.uchc.edu
+    - host: mcp.compose.cam.uchc.edu
       http:
         paths:
-          - path: /mcp
+          - path: /
             pathType: Prefix
             backend:
               service:

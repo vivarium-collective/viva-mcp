@@ -25,6 +25,7 @@ import math
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -32,14 +33,16 @@ import zipfile
 from array import array
 from collections import OrderedDict
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 from anyio import to_thread
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig, ResourceCSP
 from pydantic import Field
 from fastmcp.exceptions import ToolError
-from fastmcp.server.middleware import Middleware
+from fastmcp.server.auth import require_roles
+from fastmcp.server.middleware import AuthMiddleware, Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
 from fastmcp.server.middleware.rate_limiting import (
     RateLimitError,
@@ -53,6 +56,10 @@ except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
 from compose_api_client.ext import BadRequest, ComposeSession, UncertainOutcomeError
+from starlette.middleware import Middleware as HTTPMiddleware
+from starlette.responses import JSONResponse
+
+from viva_mcp import viz
 
 DEFAULT_URL = "https://compose.cam.uchc.edu"
 
@@ -60,11 +67,37 @@ DEFAULT_URL = "https://compose.cam.uchc.edu"
 #: compose-api (``list_simulations`` / ``ComposeSession.simulations(tags=[...])``).
 RUN_TAG = "viva-mcp"
 
+#: The claim in which compose-api's Auth0 tenant lists a signed-in user's roles (compose-api
+#: ``authentication.py``, ``ROLES_CLAIM``). Only tokens issued to a signed-in user carry it.
+ROLES_CLAIM = "https://api.biosimulations.org/roles"
+
+#: The compose-api role a caller must hold when callers sign in (``VIVA_MCP_AUTH=auth0``).
+DEFAULT_REQUIRED_ROLE = "viva-mcp-user"
+
+#: Settings ``VIVA_MCP_AUTH=auth0`` needs; ``deploy/DEPLOY.md`` describes each.
+AUTH0_SETTINGS = (
+    "VIVA_MCP_AUTH0_DOMAIN",
+    "VIVA_MCP_AUTH0_AUDIENCE",
+    "VIVA_MCP_AUTH0_CLIENT_ID",
+    "VIVA_MCP_AUTH0_CLIENT_SECRET",
+    "VIVA_MCP_BASE_URL",
+    "VIVA_MCP_JWT_SIGNING_KEY",
+)
+
+#: How this server asks Auth0 for a caller's token. ``offline_access`` gets a refresh token, so a session
+#: outlives one access token (without it the proxy can only send the person to sign in again). The
+#: ``resource`` parameter is not forwarded: Auth0 picks the token's audience from ``audience``, and with
+#: its resource-parameter profile on it would take this server's URL as the audience instead, a token
+#: compose-api refuses.
+AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {"required_scopes": ["openid", "offline_access"], "forward_resource": False}
+
 #: Tools that start computation on compose-api: gated by the kill switch and the global run budget.
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})
 
 #: Tools that download results into this server's memory when hosted: they queue for a slot.
-FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table"})
+#: ``visualize_run`` pulls a run's results archive to build its frame payload, so it queues too
+#: (the demo path downloads nothing but a spare slot is cheap).
+FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
 CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
@@ -100,7 +133,9 @@ Runs are detached: a run_* call returns a simulation id; poll simulation_status(
 then fetch_results(id). To read, chart or summarize a results table's numbers, use \
 read_results_table(id): it returns the table reduced to fit (constant columns set aside, rows evenly \
 thinned) plus each column's range, computed on every row. Inspect a run with simulation_detail / simulation_events / simulation_trace, \
-and its advertised data files with list_datasets / fetch_dataset. whoami confirms the connector can \
+and its advertised data files with list_datasets / fetch_dataset. A signed-in caller's runs are \
+private unless a run_* call passes visibility="public" (or change_simulation_visibility makes one \
+public later); only a public run's results get a download_url. whoami confirms the connector can \
 reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
 
 mcp = FastMCP("viva-mcp", instructions=INSTRUCTIONS)
@@ -125,24 +160,96 @@ def _token_from_request() -> str | None:
         headers = get_http_headers(include={"authorization"})
     except Exception:
         return None
-    auth = (headers.get("authorization") or "").strip()
-    if not auth:
-        return None
-    if auth[:7].lower() == "bearer ":
-        auth = auth[7:].strip()
-    return auth or None
+    auth = headers.get("authorization")
+    return _bearer_token(auth) if auth else None
+
+
+#: A bearer credential as RFC 6750 defines it: the scheme (any case), then a b64token.
+_BEARER = re.compile(r"bearer +([A-Za-z0-9._~+/-]+=*)", re.IGNORECASE)
+#: The longest token taken. Auth0 access tokens run to a few kilobytes even with many claims.
+MAX_BEARER_LENGTH = 8192
+
+
+def _bearer_token(value: str) -> str | None:
+    """The token in an ``Authorization`` header value, or ``None`` unless it is a well-formed bearer
+    credential no longer than ``MAX_BEARER_LENGTH``. Anything else (``Basic``, a bare token, spaces
+    inside, other characters) is never sent on to compose-api."""
+    match = _BEARER.fullmatch(value.strip(" \t"))  # HTTP's own whitespace only: str.strip() takes NBSP too
+    return match.group(1) if match and len(match.group(1)) <= MAX_BEARER_LENGTH else None
+
+
+class _BearerOnly:
+    """Refuses an HTTP request whose ``Authorization`` header is not one well-formed bearer token.
+
+    For ``VIVA_MCP_AUTH=none``, where the caller's token is sent on to compose-api. Without this, a
+    malformed header would quietly make the caller anonymous (whose runs are public), and a credential
+    of another kind, such as ``Basic``, would reach compose-api. The answer is RFC 6750's
+    ``invalid_request`` (400), not 401, which would send an MCP client off to sign in.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+            if values and (len(values) > 1 or _bearer_token(values[0].decode("latin-1")) is None):
+                response = JSONResponse(
+                    {"error": "invalid_request", "error_description": BEARER_REFUSAL},
+                    status_code=400,
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_request"'},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+BEARER_REFUSAL = (
+    f"The Authorization header must be one 'Bearer <token>' of at most {MAX_BEARER_LENGTH} characters; "
+    "viva-mcp refuses anything else rather than call compose-api without the account you meant."
+)
+
+
+def _http_middleware(auth: str) -> list[HTTPMiddleware]:
+    """HTTP middleware for ``main``'s server: without sign-in, the bearer header check."""
+    return [HTTPMiddleware(_BearerOnly)] if auth == "none" else []
+
+
+def _signed_in() -> bool:
+    """Whether callers sign in through this server (``VIVA_MCP_AUTH=auth0``, set up by ``main``)."""
+    return mcp.auth is not None
+
+
+def _signed_in_token() -> Any:
+    """The verified access token of the signed-in caller, or ``None``."""
+    from fastmcp.server.dependencies import get_access_token
+
+    return get_access_token()
+
+
+def _caller_token() -> str | None:
+    """The compose-api token this request acts with, if any.
+
+    When callers sign in, this is the Auth0 access token the server obtained for the caller at sign-in
+    (FastMCP's OAuth proxy keeps and refreshes it). The request's own Authorization header then holds a
+    token this server issued, which is never sent on. Otherwise it is the request's bearer token.
+    """
+    if _signed_in():
+        token = _signed_in_token()
+        return token.token if token is not None else None
+    return _token_from_request()
 
 
 def _session() -> ComposeSession:
     """A compose-api session.
 
-    Token resolution is per-request first: a bearer token on the incoming HTTP
-    request wins (the hosted, multi-user path), else ``COMPOSE_API_TOKEN`` from the
-    environment (stdio / single-identity local use), else anonymous (public runs).
+    Token resolution is per-request first: the caller's token wins (``_caller_token``: the
+    signed-in caller's, or a bearer header), else ``COMPOSE_API_TOKEN`` from the environment
+    (stdio / single-identity local use), else anonymous (public runs).
     """
     return ComposeSession(
         base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL),
-        token=_token_from_request() or os.getenv("COMPOSE_API_TOKEN") or None,
+        token=_caller_token() or os.getenv("COMPOSE_API_TOKEN") or None,
     )
 
 
@@ -167,7 +274,7 @@ def _has_identity() -> bool:
 
     viva-mcp does not verify the token; compose-api does, and rejects an invalid one with 401.
     """
-    return bool(_token_from_request() or os.getenv("COMPOSE_API_TOKEN"))
+    return bool(_caller_token() or os.getenv("COMPOSE_API_TOKEN"))
 
 
 def _public_url() -> str:
@@ -180,6 +287,27 @@ def _public_text(text: str) -> str:
     in-cluster service name never reaches a caller."""
     internal = os.getenv("COMPOSE_API_URL", "").rstrip("/")
     return text.replace(internal, _public_url()) if internal else text
+
+
+def _reach_hint(err_text: str) -> str:
+    """``err_text`` plus actionable guidance when a compose-api call could not
+    connect. A Claude cloud session only reaches allow-listed domains, so
+    compose-api is blocked by default and the raw error is an opaque proxy 403 /
+    "check the connection"; name the host, the allow-list fix, and the offline
+    viva-local fallback so Claude can relay a real next step instead of a dead end."""
+    base = _public_url()
+    host = base.split("://", 1)[-1].split("/", 1)[0]
+    if _hosted():
+        # Hosted server: the caller does not control our network — don't suggest
+        # a client-side allow-list; just name what we could not reach.
+        return f"{_public_text(err_text)} — the service could not reach {base}."
+    return (
+        f"{_public_text(err_text)} — cannot reach {base}. If you are in a Claude "
+        f"cloud session, this host may be blocked by the network allow-list: add "
+        f"'{host}' to the allowed domains (claude.ai > Settings > Capabilities; on "
+        "Team/Enterprise, ask an admin). Offline alternative: viva-local "
+        "(`vivarium-workbench mcp`), which runs simulations locally with no network."
+    )
 
 
 class _RunCharge:
@@ -284,6 +412,28 @@ def _id_of(obj: Any) -> int | None:
     return None
 
 
+#: What a run's visibility may be set to; ``None`` (the default) leaves it to compose-api: private for a
+#: signed-in submitter, public for an anonymous one (which cannot ask for private).
+Visibility = Literal["private", "public"]
+
+
+def _is_public(s: ComposeSession, simulation_id: int) -> bool:
+    """Whether ``simulation_id`` is public. A link opened in a browser carries no sign-in, so compose-api
+    answers a private run's with 404; only a public run gets one. Not a guarantee the link opens: a public
+    run in a private repository's environment is still limited to holders of its role, and compose-api's
+    run detail doesn't say which runs those are."""
+    return getattr(s.simulation(simulation_id), "visibility", None) == "public"
+
+
+def _private_note(simulation_id: int, read_here: str) -> str:
+    """Why a private run's answer has no ``download_url``, and what works instead (``read_here``)."""
+    return (
+        f"run {simulation_id} is private, so there is no download link (a browser link carries no sign-in). "
+        f"Read it here instead: {read_here}. Making the run public gives a link, but anyone could then read "
+        f"it: ask the user first, then change_simulation_visibility({simulation_id}, \"public\")."
+    )
+
+
 def _first_line(doc: str | None) -> str:
     """A tool's one-line purpose: the first non-blank line of its docstring (which is also the
     first line of the description MCP clients see)."""
@@ -294,7 +444,7 @@ def _first_line(doc: str | None) -> str:
     return ""
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def orient() -> dict:
     """The playbook for driving this connector, plus every tool's one-line purpose; call first if unsure.
 
@@ -312,7 +462,7 @@ def orient() -> dict:
     }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def whoami() -> dict:
     """Who the server is authenticated as (or anonymous), and service health.
 
@@ -322,7 +472,7 @@ def whoami() -> dict:
     with _session() as s:
         out: dict[str, Any] = {"base_url": _public_url(), "hosted": _hosted()}
         out["token_source"] = (
-            "request" if _token_from_request()
+            ("sign-in" if _signed_in() else "request") if _caller_token()
             else "env" if os.getenv("COMPOSE_API_TOKEN")
             else "anonymous"
         )
@@ -337,25 +487,28 @@ def whoami() -> dict:
         try:
             out["health"] = _jsonable(s.health())
         except Exception as e:
-            out["health_error"] = _public_text(str(e))
+            # A failed health check means the caller couldn't reach compose-api at
+            # all — the opaque proxy-403 a Claude cloud session hits. Give the real
+            # next step (allow-list the host, or use viva-local offline).
+            out["health_error"] = _reach_hint(str(e))
         return out
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulators() -> dict:
     """List the simulators compose-api can run (the run catalog)."""
     with _session() as s:
         return {"simulators": _jsonable(s.simulators())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_processes() -> dict:
     """List the process-bigraph processes registered on the service."""
     with _session() as s:
         return {"processes": _jsonable(s.processes())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
 def run_simulation(
     document: str | None = None,
     document_path: str | None = None,
@@ -364,6 +517,7 @@ def run_simulation(
     description: str | None = None,
     wait: bool = False,
     timeout: float = 600.0,
+    visibility: Visibility | None = None,
 ) -> dict:
     """Submit a process-bigraph composite document to compose-api for simulation.
 
@@ -375,6 +529,8 @@ def run_simulation(
     The run is **detached** by default: the tool returns a simulation id; poll with
     ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
     ``timeout`` seconds) and returns the terminal status in one call; a hosted server refuses it.
+
+    A signed-in caller's run is private (only they can read it) unless ``visibility="public"``.
     """
     if (document is None) == (document_path is None):
         raise ToolError("pass exactly one of `document` (the composite's JSON text) or `document_path`")
@@ -414,7 +570,12 @@ def run_simulation(
                 raise FileNotFoundError(f"document not found: {doc}")
         with _session() as s:
             experiment = s.submit(
-                doc, simulator=simulator, interval=interval, description=description, tags=(RUN_TAG,)
+                doc,
+                simulator=simulator,
+                interval=interval,
+                description=description,
+                tags=(RUN_TAG,),
+                visibility=visibility,
             )
             _report_runs(1)
             if wait:
@@ -434,36 +595,40 @@ def run_simulation(
     }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_status(simulation_id: int) -> dict:
     """Current status of a submitted simulation (poll until terminal)."""
     with _session() as s:
         return {"simulation_id": simulation_id, "status": _jsonable(s.status(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True})
 def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[str] | None = None) -> dict:
     """A finished simulation's results. Call only once the run is terminal (see ``simulation_status``).
 
     On a hosted server: lists every file in the results archive and returns text inline, smallest
     first, up to a size budget; call again with ``files`` (names from that list) to read particular
     files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
-    ``read_results_table``. ``download_url`` is the whole archive. ``dest_dir`` is not accepted
-    there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
+    ``read_results_table``. ``download_url`` is the whole archive, given only for a public run (a
+    private one gets ``download_note`` instead). ``dest_dir`` is not accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
     its path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
         with _session() as s:
+            public = _is_public(s, simulation_id)  # first: cheap, and fails fast for a run the caller can't read
             blob = s.results(simulation_id)
         listed = _inline_files(blob, files)
-        out = {
-            "simulation_id": simulation_id,
-            "bytes": len(blob),
-            "files": listed,
-            "download_url": f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}",
-        }
+        out: dict[str, Any] = {"simulation_id": simulation_id, "bytes": len(blob), "files": listed}
+        if public:
+            out["download_url"] = f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}"
+        else:
+            out["download_note"] = _private_note(
+                simulation_id,
+                "fetch_results(simulation_id, files=[...]) for a file's text, "
+                "read_results_table(simulation_id) for a table's numbers",
+            )
         if any(f.get("truncated") and f["name"].lower().endswith(".csv") for f in listed):
             out["hint"] = "read_results_table(simulation_id, file=...) returns a truncated table's numbers"
         return out
@@ -583,7 +748,7 @@ def _json_len(value: Any) -> int:
     return len(json.dumps(value, default=str).encode("utf-8"))
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def read_results_table(
     simulation_id: int,
     file: str | None = None,
@@ -624,7 +789,7 @@ def read_results_table(
         if info.file_size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
             raise ToolError(
                 f"{info.filename!r} is too large for this server to read ({info.file_size} bytes); "
-                "use the download link from fetch_results"
+                "fetch_results gives its download link when the run is public"
             )
 
         # Pass 1: the header, and each column's running summary over every well-formed row.
@@ -721,24 +886,43 @@ def read_results_table(
     return answer
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulations(limit: int = 20, mine: bool = False, status: str | None = None) -> dict:
     """List recent simulations on the service (filter by status, or only yours)."""
     with _session() as s:
         return {"simulations": _jsonable(s.simulations(limit=limit, mine=mine, status=status))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": True})
 def cancel_simulation(simulation_id: int) -> dict:
     """Cancel a running simulation."""
     with _session() as s:
         return {"simulation_id": simulation_id, "result": _jsonable(s.cancel_simulation(simulation_id))}
 
 
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": True})
+def change_simulation_visibility(simulation_id: int, visibility: Visibility) -> dict:
+    """Make one of your runs ``public`` (anyone may read it; its results get download links) or ``private``.
+
+    Ask the user before making a run public. Needs sign-in, and only the run's owner may change it; a
+    run without an owner (submitted anonymously) stays public. Runs compared together (one
+    ``run_biomodel`` / ``run_biosimulations_project`` call) change together: ``simulation_ids`` lists
+    every run changed.
+    """
+    if not _has_identity():
+        raise ToolError(
+            "changing a run's visibility needs a compose-api account, and only the run's owner may change it; "
+            "a run submitted without one is always public"
+        )
+    with _session() as s:
+        changed = s.change_simulation_visibility(simulation_id, visibility)
+    return {"simulation_id": simulation_id, **_jsonable(changed)}
+
+
 # ---- P2: run observability, datasets, registry / core ----
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_detail(simulation_id: int) -> dict:
     """Detail for one simulation: its latest job, and how many events and datasets its run recorded.
 
@@ -749,7 +933,7 @@ def simulation_detail(simulation_id: int) -> dict:
         return {"simulation_id": simulation_id, "detail": _jsonable(s.simulation(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_events(
     simulation_id: int,
     after: int | None = None,
@@ -769,14 +953,14 @@ def simulation_events(
         }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def simulation_trace(simulation_id: int) -> dict:
     """A run's execution trace as a tree of spans, each with its own events — where the run spent its time."""
     with _session() as s:
         return {"simulation_id": simulation_id, "trace": _jsonable(s.trace(simulation_id))}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_datasets(
     simulation_id: int | None = None,
     kind: str | None = None,
@@ -797,26 +981,37 @@ def list_datasets(
         }
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True})
 def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
-    ``download_url``; for the numbers of a run's results table that is too large, use
+    ``download_url`` when its run is public (``download_note`` when private); for the numbers of a run's results table that is too large, use
     ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
     (a temp dir by default) and returns the path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
-        download_url = f"{_public_url()}/datasets/{dataset_id}/content"
         with _session() as s:
-            size = getattr(s.dataset(dataset_id), "size_bytes", None)
+            meta = s.dataset(dataset_id)
+            link: dict[str, Any] = (
+                {"download_url": f"{_public_url()}/datasets/{dataset_id}/content"}
+                if _is_public(s, meta.simulation_id)
+                else {
+                    "download_note": _private_note(
+                        meta.simulation_id,
+                        "this tool returns a dataset's text when it fits; for a results table's numbers, "
+                        "read_results_table(simulation_id)",
+                    )
+                }
+            )
+            size = getattr(meta, "size_bytes", None)
             if isinstance(size, int) and size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
                 # Too large to hold in this server's memory: the caller downloads it directly.
-                return {"dataset_id": dataset_id, "bytes": size, "truncated": True, "download_url": download_url}
+                return {"dataset_id": dataset_id, "bytes": size, "truncated": True, **link}
             blob = s.dataset_content(dataset_id)
-        out: dict[str, Any] = {"dataset_id": dataset_id, "bytes": len(blob), "download_url": download_url}
+        out: dict[str, Any] = {"dataset_id": dataset_id, "bytes": len(blob), **link}
         if len(blob) <= _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024):
             try:
                 out["content"] = blob.decode("utf-8")
@@ -833,7 +1028,7 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     return {"dataset_id": dataset_id, "path": str(p), "bytes": p.stat().st_size if p.exists() else None}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def catalog() -> dict:
     """The registry: every entry with its curation level and the environments that provide its classes.
 
@@ -844,7 +1039,7 @@ def catalog() -> dict:
         return {"catalog": _jsonable(s.catalog())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_environments() -> dict:
     """The environments documents run in, with what their interface manifests hold.
 
@@ -854,7 +1049,7 @@ def list_environments() -> dict:
         return {"environments": _jsonable(s.environments())}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_steps() -> dict:
     """List the process-bigraph Steps registered on the service (the /core steps catalog; see also list_processes)."""
     with _session() as s:
@@ -869,7 +1064,7 @@ def _member_ids(result: Any) -> list[int]:
     return [m.simulation_id for c in getattr(result, "comparisons", None) or [] for m in c.members]
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def search_biosimulations(query: str = "", limit: int = 20) -> dict:
     """Search the public BioSimulations project library (published, reproducible SED-ML/OMEX models).
 
@@ -879,23 +1074,28 @@ def search_biosimulations(query: str = "", limit: int = 20) -> dict:
         return {"projects": _jsonable(s.biosimulations_search(query, limit=limit))}
 
 
-@mcp.tool
-def run_biosimulations_project(project_id: str, solvers: list[str] | None = None) -> dict:
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
+def run_biosimulations_project(
+    project_id: str, solvers: list[str] | None = None, visibility: Visibility | None = None
+) -> dict:
     """Re-run a public BioSimulations project on compose-api and compare it with the published results.
 
     ``project_id`` comes from ``search_biosimulations``. ``solvers`` optionally picks SED-ML solvers
     (e.g. ``["copasi", "tellurium"]``); by default the service chooses. Each solver run gets its own
     simulation id (``simulation_ids``): poll them with ``simulation_status``, then ``fetch_results``.
-    Works without an account; anonymous runs are public.
+    Works without an account; anonymous runs are public, a signed-in caller's private unless
+    ``visibility="public"``.
     """
     with _session() as s:
-        result = s.run_biosimulations_project(project_id, solvers=solvers or (), tags=(RUN_TAG,))
+        result = s.run_biosimulations_project(
+            project_id, solvers=solvers or (), tags=(RUN_TAG,), visibility=visibility
+        )
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"project_id": project_id, "simulation_ids": ids, "result": _jsonable(result)}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
     """Search the BioModels repository (curated SBML models by default).
 
@@ -905,20 +1105,79 @@ def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
         return {"models": _jsonable(s.biomodels_search(query, limit=limit, curated=curated))}
 
 
-@mcp.tool
-def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
+def run_biomodel(model_id: str, solvers: list[str] | None = None, visibility: Visibility | None = None) -> dict:
     """Run a BioModels model on compose-api with one or more SED-ML solvers and compare their results.
 
     ``model_id`` comes from ``search_biomodels``. ``solvers`` optionally picks solvers (e.g.
     ``["copasi", "tellurium"]``). Each solver run gets its own simulation id (``simulation_ids``): poll
     them with ``simulation_status``, then ``fetch_results``. Works without an account; anonymous runs
-    are public.
+    are public, a signed-in caller's private unless ``visibility="public"``.
     """
     with _session() as s:
-        result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,))
+        result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,), visibility=visibility)
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
+
+
+# ---- interactive visualization (MCP Apps prototype): schema-driven flipbook ----
+
+
+@mcp.resource(
+    viz.FLIPBOOK_URI,
+    name="viva-viz flipbook",
+    description="Interactive spatial-field flipbook player (MCP App UI for visualize_run).",
+    app=True,  # marks this a ui:// MCP App resource; mimeType resolves to text/html;profile=mcp-app
+)
+def flipbook_widget() -> str:
+    """The self-contained HTML of the lattice-field flipbook MCP App (no external CDN).
+
+    Linked from ``visualize_run`` via ``_meta.ui.resourceUri``; the host renders it as a
+    sandboxed iframe and passes the tool result in for the player to animate.
+    """
+    return viz.flipbook_html()
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "openWorldHint": True},
+    app=AppConfig(
+        resource_uri=viz.FLIPBOOK_URI,
+        visibility=["app", "model"],
+        # Everything is inlined into the widget, so no external origins are needed.
+        csp=ResourceCSP(connect_domains=[], resource_domains=[]),
+    )
+)
+def visualize_run(
+    simulation_id: int | None = None,
+    demo: bool = False,
+    field: str | None = None,
+    max_frames: int = 24,
+) -> dict:
+    """Render a run's 2D lattice-field output as an interactive flipbook (spatial-field movie).
+
+    Returns a compact, self-describing frame payload that the ``viva-viz flipbook`` MCP App
+    (a sandboxed iframe in the conversation) plays with play/pause/scrub. The renderer is chosen
+    **from the composite's typed ports** (schema-driven): a 2D lattice-field port selects the
+    flipbook; other port shapes fall back to a (not-yet-built) timeseries view — so the same tool
+    generalizes across spatial models (viva-cpm, reaction-diffusion, vivarium-tyssue).
+
+    Pass ``simulation_id`` to visualize a finished run's field timeseries (poll ``simulation_status``
+    first). Pass ``demo=True`` for a clearly-labeled SYNTHETIC lattice-field movie that proves the
+    player without a run. ``field`` picks a named field; ``max_frames`` caps frames (evenly sampled).
+    """
+    if demo:
+        return viz.demo_payload()
+    if simulation_id is None:
+        raise ToolError(
+            "pass a `simulation_id` (a finished spatial-field run) to visualize, or `demo=True` for a "
+            "labeled synthetic lattice-field preview of the player."
+        )
+    with _session() as s:
+        blob = s.results(simulation_id)
+    return viz.payload_from_results_archive(
+        blob, simulation_id=simulation_id, field=field, max_frames=max_frames
+    )
 
 
 #: Every tool this server registers, in call order. ``orient`` reads it (at call time) to build its
@@ -936,6 +1195,7 @@ _TOOLS = (
     read_results_table,
     list_simulations,
     cancel_simulation,
+    change_simulation_visibility,
     simulation_detail,
     simulation_events,
     simulation_trace,
@@ -948,6 +1208,7 @@ _TOOLS = (
     run_biosimulations_project,
     search_biomodels,
     run_biomodel,
+    visualize_run,
 )
 
 
@@ -1007,7 +1268,14 @@ mcp.add_middleware(_CallerFacingErrors())
 
 
 def _client_key(context: Any = None) -> str:
-    """The bucket key of the request's bearer token (a hash, never the token), else ``anonymous``."""
+    """The caller's bucket key, a hash: the signed-in user, else the bearer token; or ``anonymous``.
+
+    A signed-in user keeps one key across token refreshes, so refreshing buys no fresh allowance.
+    """
+    if _signed_in():
+        token = _signed_in_token()
+        subject = (token.claims or {}).get("sub") if token is not None else None
+        return "user:" + hashlib.sha256(subject.encode()).hexdigest()[:16] if subject else "anonymous"
     token = _token_from_request()
     if token:
         return "token:" + hashlib.sha256(token.encode()).hexdigest()[:16]
@@ -1054,7 +1322,8 @@ class _CallerRateLimit(RateLimitingMiddleware):
     ``VIVA_MCP_RATE_BURST``) only once compose-api has accepted it; until then its requests count as
     anonymous, so made-up tokens buy no extra allowance. compose-api is asked once per token at a
     time; an acceptance is remembered for an hour (a token revoked meanwhile keeps its bucket, and
-    compose-api still refuses its calls), a refusal for a minute.
+    compose-api still refuses its calls), a refusal for a minute. When callers sign in, FastMCP has
+    verified every request before it gets here, so each user has a bucket of their own from the start.
     """
 
     def __init__(self) -> None:
@@ -1072,7 +1341,7 @@ class _CallerRateLimit(RateLimitingMiddleware):
 
     async def on_request(self, context, call_next):
         key = _client_key()
-        if key != "anonymous" and key in self.accepted:
+        if key != "anonymous" and (_signed_in() or key in self.accepted):
             limiter = await self._client_limiters.acquire(key)
             try:
                 allowed = await limiter.consume()
@@ -1158,7 +1427,7 @@ class _HostedPolicy(Middleware):
 
     async def on_call_tool(self, context, call_next):
         name = context.message.name
-        logger.info("tool_call tool=%r caller=%s", name, "token" if _token_from_request() else "anonymous")
+        logger.info("tool_call tool=%r caller=%s", name, "token" if _caller_token() else "anonymous")
         if name in FETCH_TOOLS:
             return await self._fetch(context, call_next)
         if name not in COMPUTE_TOOLS:
@@ -1213,7 +1482,10 @@ class _AnonymousCatalogCache(ResponseCachingMiddleware):
 
 
 def _install_hosted_middleware(server: FastMCP) -> None:
-    """Add the hosted request policy to ``server`` (once). Outermost first: rate limit, policy, cache."""
+    """Add the hosted request policy to ``server`` (once). Outermost first: rate limit, policy, cache.
+
+    The anonymous catalog cache is left out when callers sign in: there are no anonymous callers.
+    """
     if any(isinstance(m, _HostedPolicy) for m in server.middleware):
         return
     rate_limit = _CallerRateLimit()
@@ -1225,6 +1497,8 @@ def _install_hosted_middleware(server: FastMCP) -> None:
             fetches=_int_env("VIVA_MCP_FETCH_CONCURRENCY", 2),
         )
     )
+    if _signed_in():
+        return
     server.add_middleware(
         _AnonymousCatalogCache(
             rate_limit,
@@ -1232,6 +1506,41 @@ def _install_hosted_middleware(server: FastMCP) -> None:
                 included_tools=list(CATALOG_TOOLS), ttl=_int_env("VIVA_MCP_CACHE_TTL", 300)
             ),
         )
+    )
+
+
+def _install_sign_in(server: FastMCP, provider: Any, role: str) -> None:
+    """Make every caller of ``server`` sign in through ``provider`` and hold the compose-api role ``role``.
+
+    Without a valid token from ``provider`` FastMCP answers 401 before any tool runs. A signed-in caller
+    without ``role`` in compose-api's roles claim sees no tools and may call none (FastMCP's
+    ``require_roles``, which denies a token lacking the claim). Installed before the hosted policy, so a
+    refused caller never reaches it.
+    """
+    server.auth = provider
+    server.add_middleware(AuthMiddleware(auth=require_roles(role, extract=lambda claims: claims[ROLES_CLAIM])))
+
+
+def _auth0_from_env() -> Any:
+    """FastMCP's Auth0 OAuth proxy, configured from ``AUTH0_SETTINGS``.
+
+    This server is a confidential Auth0 application. A caller signs in to compose-api's Auth0 tenant
+    through it and gets a token this server issues. The Auth0 token for compose-api's API stays here,
+    encrypted under ``FASTMCP_HOME`` with a key derived from ``VIVA_MCP_JWT_SIGNING_KEY``.
+    """
+    from fastmcp.server.auth.providers.auth0 import Auth0Provider
+
+    missing = [name for name in AUTH0_SETTINGS if not (os.getenv(name) or "").strip()]
+    if missing:
+        raise SystemExit("viva-mcp: VIVA_MCP_AUTH=auth0 needs " + ", ".join(missing) + " (deploy/DEPLOY.md)")
+    return Auth0Provider(
+        config_url=f"https://{os.environ['VIVA_MCP_AUTH0_DOMAIN'].strip()}/.well-known/openid-configuration",
+        client_id=os.environ["VIVA_MCP_AUTH0_CLIENT_ID"].strip(),
+        client_secret=os.environ["VIVA_MCP_AUTH0_CLIENT_SECRET"].strip(),
+        audience=os.environ["VIVA_MCP_AUTH0_AUDIENCE"].strip(),
+        base_url=os.environ["VIVA_MCP_BASE_URL"].strip(),
+        jwt_signing_key=os.environ["VIVA_MCP_JWT_SIGNING_KEY"].strip(),
+        **AUTH0_PROVIDER_OPTIONS,
     )
 
 
@@ -1296,6 +1605,23 @@ def main() -> None:
     if args.transport != "stdio":
         # Served over HTTP, callers are remote: hosted mode unless explicitly turned off.
         os.environ.setdefault("VIVA_MCP_HOSTED", "1")
+        # Who may call is never left to a default: a server reachable over HTTP must say.
+        auth = (os.getenv("VIVA_MCP_AUTH") or "").strip().lower()
+        if auth not in ("auth0", "none"):
+            raise SystemExit(
+                "viva-mcp: over HTTP, set VIVA_MCP_AUTH=auth0 (callers sign in with a compose-api account) "
+                "or VIVA_MCP_AUTH=none (no sign-in: anyone who can reach the server may call it). "
+                "See deploy/DEPLOY.md."
+            )
+        if auth == "auth0":
+            if os.getenv("COMPOSE_API_TOKEN"):
+                raise SystemExit(
+                    "viva-mcp: COMPOSE_API_TOKEN cannot be combined with VIVA_MCP_AUTH=auth0: each caller "
+                    "acts as their own signed-in account, so unset it."
+                )
+            _install_sign_in(
+                mcp, _auth0_from_env(), (os.getenv("VIVA_MCP_REQUIRED_ROLE") or "").strip() or DEFAULT_REQUIRED_ROLE
+            )
     if _hosted():
         _configure_hosted_logging()
         _install_hosted_middleware(mcp)
@@ -1308,7 +1634,14 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run()
     else:
-        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path)
+        if auth == "none":
+            logger.warning(
+                "VIVA_MCP_AUTH=none: callers do not sign in. Anyone who can reach this server can call it, "
+                "and a caller's bearer token is sent on to compose-api as is. Use it only on a private "
+                "deployment (DEPLOY.md)."
+            )
+        mcp.run(transport=args.transport, host=args.host, port=args.port, path=args.path,
+                middleware=_http_middleware(auth))
 
 
 if __name__ == "__main__":

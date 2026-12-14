@@ -1,70 +1,114 @@
-# Per-user OAuth for viva-mcp (tier 3) — wiring + the Auth0 ask-list
+# Sign-in for viva-mcp (`VIVA_MCP_AUTH=auth0`)
 
-This is the follow-on that lets each scientist's runs go under **their own
-compose-api identity** in claude.ai Chat, instead of anonymous/shared. It is not
-needed to launch (tiers 1–2 in [`DEPLOY.md`](DEPLOY.md) ship today); do it once the
-pilot is validated.
+With sign-in on, every caller signs in to **compose-api's own Auth0 tenant** through viva-mcp,
+and only people holding the compose-api role **`viva-mcp-user`** get in. Their runs go under
+their own compose-api account. There is no anonymous access. This is the trial setup: a short
+list of role holders uses the connector end to end before any public release.
 
 ## How it fits together
 
-claude.ai remote connectors authenticate a user with **OAuth 2.0 authorization-code
-+ PKCE (S256)**. `client_credentials` (machine-to-machine) is **not** supported.
-The flow:
+viva-mcp is an **OAuth proxy** (FastMCP's `Auth0Provider`). It is a confidential Auth0 application
+of its own, and to MCP clients it is the authorization server:
 
 ```
-Claude (user clicks Connect)
-  → reads viva-mcp's protected-resource metadata (resource = https://compose.cam.uchc.edu/mcp)
-  → is sent to the authorization server (compose-api's Auth0 tenant)
-  → user signs in or signs up, consents (PKCE)
-  → Claude gets a per-user access token whose audience is the MCP resource
-  → Claude calls https://compose.cam.uchc.edu/mcp with  Authorization: Bearer <user-token>
-  → viva-mcp verifies it (issuer, audience, expiry, signature via Auth0's JWKS)
-  → and forwards it to compose-api, which accepts that audience too
+Claude (Connect)
+  → finds viva-mcp's OAuth metadata at https://mcp.compose.cam.uchc.edu
+  → registers with viva-mcp, then sends the person to viva-mcp's consent page
+  → viva-mcp sends them to Auth0, where they sign in with their compose-api account
+  → Auth0 refuses anyone without viva-mcp-user (a post-login Action)
+  → Auth0 returns to viva-mcp (/auth/callback); viva-mcp keeps the Auth0 token for compose-api's API,
+    and a refresh token (it asks for offline_access)
+  → Claude gets a token issued by viva-mcp, for viva-mcp only
+  → each tool call: viva-mcp checks that token and the role, and calls compose-api
+    with the Auth0 token it kept, refreshing it when needed
 ```
 
-**viva-mcp is only the OAuth *resource server*; compose-api's Auth0 tenant is the
-*authorization server*.** Users sign in with the same accounts compose-api's web UI and
-CLI use, so this is compose-api's vetting, not a new identity store.
+- **No token passthrough.** The token Claude holds is viva-mcp's own and is never sent to
+  compose-api. compose-api gets an Auth0 token whose audience is its own API, as it does from
+  its web UI. The MCP specification forbids a server to forward the token its client gave it,
+  and this design never does.
+- **compose-api is unchanged.** It verifies the same issuer, audience and roles claim as today.
+- **The role is checked twice.** Auth0 refuses a sign-in to viva-mcp's application without the
+  role. viva-mcp also requires the role in the token's `https://api.biosimulations.org/roles` claim,
+  on every request (FastMCP's `require_roles`). A caller without it sees no tools and can call none.
+- **Sessions outlive one token.** viva-mcp asks Auth0 for `offline_access`, so it holds a refresh
+  token and renews the Auth0 token when it expires; the person does not sign in again. It does not
+  pass Auth0 the `resource` parameter, so the token's audience is always compose-api's API.
+- **Consent screen on.** FastMCP shows its own consent page before Auth0, so another site cannot
+  use viva-mcp's Auth0 application to get a token silently (the confused-deputy problem a
+  proxy has).
 
-**The audience.** MCP clients ask for a token *for the MCP server* (RFC 8707 resource
-indicator), and FastMCP's `Auth0MCPProvider` binds the audience it accepts to the server's
-resource URL. compose-api today verifies one audience, `https://api.compose.cam.uchc.edu`
-(`compose_api/authentication.py`, `kustomize/config/compose-api-rke/api.env`). So the token
-Claude gets carries `aud = https://compose.cam.uchc.edu/mcp`, and compose-api must be told to
-accept that audience as well: a deliberate, explicit trust of tokens minted for the MCP
-resource, rather than a passthrough of tokens meant for something else.
+## Settings
 
-## viva-mcp side
+| Variable | Production value | Meaning |
+|---|---|---|
+| `VIVA_MCP_AUTH` | `auth0` | Sign-in on. Over HTTP the server refuses to start unless this is `auth0` or `none`. |
+| `VIVA_MCP_AUTH0_DOMAIN` | `dev-bu7yo7484tyxu6a1.us.auth0.com` | compose-api's tenant. |
+| `VIVA_MCP_AUTH0_AUDIENCE` | `https://api.compose.cam.uchc.edu` | compose-api's API, so the kept token works there. |
+| `VIVA_MCP_AUTH0_CLIENT_ID` | secret `viva-mcp-auth` | viva-mcp's Auth0 application. |
+| `VIVA_MCP_AUTH0_CLIENT_SECRET` | secret `viva-mcp-auth` | Its client secret. |
+| `VIVA_MCP_BASE_URL` | `https://mcp.compose.cam.uchc.edu` | The public origin. Auth0 returns to `<this>/auth/callback`. |
+| `VIVA_MCP_JWT_SIGNING_KEY` | secret `viva-mcp-auth` | Signs the tokens viva-mcp issues; the storage key is derived from it. |
+| `VIVA_MCP_REQUIRED_ROLE` | `viva-mcp-user` | The role a caller must hold (default `viva-mcp-user`). |
+| `FASTMCP_HOME` | `/data` (a volume) | Registered clients and signed-in users' Auth0 tokens, encrypted. |
 
-`fastmcp.server.auth.providers.auth0.Auth0MCPProvider` (FastMCP's resource server for Auth0
-"Auth for MCP", DCR/CIMD), behind `VIVA_MCP_AUTH=oauth`:
+`COMPOSE_API_TOKEN` must be unset: the server refuses to start with both.
 
-- `config_url` = the tenant's `/.well-known/openid-configuration`;
-  `base_url` = `https://compose.cam.uchc.edu`. It publishes the protected-resource metadata
-  and verifies tokens against Auth0's JWKS.
-- The hosted policy then keys rate limits on the verified `sub` and lifts the
-  "anonymous runs curated models only" rule for signed-in users.
-- The path-suffixed metadata (`/.well-known/oauth-protected-resource/mcp`) has to be routed
-  to viva-mcp too: one more path on its Ingress.
+### Secrets
 
-## What we need (Auth0 tenant owner, via auth0-pulumi; plus one compose-api change)
+Made by hand in the `viva-mcp` namespace, never committed:
 
-1. **An Auth0 API** with identifier **`https://compose.cam.uchc.edu/mcp`**.
-2. **Client registration for Claude:** Dynamic Client Registration, or Client ID Metadata
-   Documents (CIMD), on the tenant; Authorization Code + PKCE; callback
-   **`https://claude.ai/api/mcp/auth_callback`**.
-3. The tenant's **Resource Parameter Compatibility Profile**, so the `resource` parameter
-   selects that API.
-4. **Scopes / roles:** whether any role (like the existing `long-runs`) should gate MCP use, and
-   confirmation that `sub` is the claim compose-api attributes runs to.
-5. **compose-api:** accept a list of audiences (`AUTH0_AUDIENCE` →
-   `https://api.compose.cam.uchc.edu` and `https://compose.cam.uchc.edu/mcp`).
+```bash
+kubectl -n viva-mcp create secret generic viva-mcp-auth \
+  --from-literal=client-id=<from Auth0> \
+  --from-literal=client-secret=<from Auth0> \
+  --from-literal=jwt-signing-key="$(openssl rand -base64 48)"
+```
 
-With these in place: set `VIVA_MCP_AUTH=oauth` and the discovery URL, add the metadata path to
-the Ingress, release. Anonymous browsing and curated runs stay available.
+Changing `jwt-signing-key` signs everyone out and discards the stored state (it is encrypted with a key
+derived from it). Changing the Auth0 client secret does not.
+
+## What we need
+
+**From the Auth0 tenant owner (UCHHPC/auth0-pulumi):**
+
+1. A **Regular Web Application** "viva-mcp": grant types Authorization Code and Refresh Token;
+   allowed callback `https://mcp.compose.cam.uchc.edu/auth/callback`; allowed to request the API
+   `https://api.compose.cam.uchc.edu`. Its client ID and secret go to the secret above.
+   The API must have **Allow Offline Access** on, so this application gets refresh tokens; viva-mcp
+   requires `offline_access` in the token's scope and refuses a token without it.
+2. A role **`viva-mcp-user`**, assigned to the trial users.
+3. A **post-login Action** that denies this application's sign-ins to users without
+   `viva-mcp-user` (`api.access.deny`), leaving every other application alone.
+4. Confirmation that the existing "BioSim Roles" Action puts the roles claim on access tokens
+   for this application too.
+
+**From UConn Health IT:** a DNS name (proposed `mcp.compose.cam.uchc.edu`) pointing at the vxrails
+ingress. cert-manager issues the certificate (Let's Encrypt, as for compose-api).
 
 ## Open confirmations
 
-- Whether to use DCR vs published-client vs a manual app (tenant policy — their call).
-- Token lifetime / refresh behavior acceptable for interactive chat sessions.
-- Whether per-user quotas/limits on compose-api differ from anonymous.
+- Access-token lifetime for the compose-api API, and the refresh-token policy (rotation,
+  lifetime). Both are tenant settings.
+- Whether `api.access.deny` in a post-login Action also stops a refresh for someone whose role
+  was removed. viva-mcp's own role check applies to the refreshed token either way.
+
+## A signed-in caller without the role
+
+If Auth0's rule is missing or wrong, a person without `viva-mcp-user` can finish signing in. viva-mcp
+then lists no tools to them and refuses every call ("insufficient permissions"). Nothing is reached,
+but the connector looks empty: check the rule and the person's roles.
+
+## Try it locally
+
+On a Mac, loopback only: an Auth0 application with callback `http://localhost:8000/auth/callback`, then
+
+```bash
+VIVA_MCP_AUTH=auth0 VIVA_MCP_BASE_URL=http://localhost:8000 VIVA_MCP_AUTH0_DOMAIN=... \
+VIVA_MCP_AUTH0_AUDIENCE=https://api.compose.cam.uchc.edu VIVA_MCP_AUTH0_CLIENT_ID=... \
+VIVA_MCP_AUTH0_CLIENT_SECRET=... VIVA_MCP_JWT_SIGNING_KEY=... \
+uv run viva-mcp --transport http --host 127.0.0.1 --port 8000
+```
+
+and connect an MCP client (Claude Code, MCP Inspector) to `http://localhost:8000/mcp`. Never put a
+tunnel or port forward in front of it.

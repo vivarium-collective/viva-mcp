@@ -1,0 +1,11 @@
+# Sign-in state (FASTMCP_HOME): registered MCP clients and each signed-in user's Auth0 tokens,
+# encrypted at rest. Small; the cluster's default storage class.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: viva-mcp-data
+  labels: {app: viva-mcp}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}

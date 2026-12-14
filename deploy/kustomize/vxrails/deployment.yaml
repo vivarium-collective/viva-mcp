@@ -4,8 +4,11 @@ metadata:
   name: viva-mcp
   labels: {app: viva-mcp}
 spec:
-  # One replica: the rate limiter and run budget are in-process (deploy/DEPLOY.md, "Hosted policy").
+  # One replica: the rate limiter and run budget are in-process (deploy/DEPLOY.md, "Hosted policy"),
+  # and the sign-in state's volume is ReadWriteOnce.
   replicas: 1
+  # A second pod could not mount the sign-in volume while the first holds it.
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app: viva-mcp}
   template:
@@ -16,6 +19,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        fsGroup: 10001  # the sign-in volume is writable by the app user
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: viva-mcp
@@ -27,6 +31,23 @@ spec:
             - {name: COMPOSE_API_URL, value: "http://api.compose-api-rke.svc.cluster.local:8000"}
             # What callers are given in download links.
             - {name: VIVA_MCP_PUBLIC_COMPOSE_URL, value: "https://compose.cam.uchc.edu"}
+            # Sign-in (deploy/OAUTH.md): every caller signs in to compose-api's Auth0 tenant through this
+            # server and must hold the viva-mcp-user role. compose-api's values, kustomize/config/compose-api-rke/api.env.
+            - {name: VIVA_MCP_AUTH, value: "auth0"}
+            - {name: VIVA_MCP_AUTH0_DOMAIN, value: "dev-bu7yo7484tyxu6a1.us.auth0.com"}
+            - {name: VIVA_MCP_AUTH0_AUDIENCE, value: "https://api.compose.cam.uchc.edu"}
+            - {name: VIVA_MCP_BASE_URL, value: "https://mcp.compose.cam.uchc.edu"}
+            - {name: VIVA_MCP_REQUIRED_ROLE, value: "viva-mcp-user"}
+            # Made by hand, never committed (deploy/OAUTH.md, "Secrets").
+            - name: VIVA_MCP_AUTH0_CLIENT_ID
+              valueFrom: {secretKeyRef: {name: viva-mcp-auth, key: client-id}}
+            - name: VIVA_MCP_AUTH0_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: viva-mcp-auth, key: client-secret}}
+            - name: VIVA_MCP_JWT_SIGNING_KEY
+              valueFrom: {secretKeyRef: {name: viva-mcp-auth, key: jwt-signing-key}}
+            # Registered clients and signed-in users' Auth0 tokens, encrypted with a key derived from the
+            # signing key. Kept on a volume so a restart does not sign everyone out.
+            - {name: FASTMCP_HOME, value: /data}
             # Hosted policy (deploy/DEPLOY.md). VIVA_MCP_COMPUTE=off stops all runs.
             - {name: VIVA_MCP_COMPUTE, value: "on"}
             - {name: VIVA_MCP_ANON_RPS, value: "20"}
@@ -52,6 +73,9 @@ spec:
           volumeMounts:
             # run_simulation stages a submitted document in a temp file.
             - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /data}
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 64Mi}
+        - name: data
+          persistentVolumeClaim: {claimName: viva-mcp-data}

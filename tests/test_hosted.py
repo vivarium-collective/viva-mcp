@@ -18,8 +18,9 @@ from fastmcp import Client
 import time
 
 import anyio
+import httpx
 from compose_api_client.ext import AuthError, NetworkError, NotFound, UncertainOutcomeError
-from fastmcp.utilities.tests import asgi_client
+from fastmcp.utilities.tests import asgi_client, asgi_server
 
 from viva_mcp import server
 
@@ -116,8 +117,21 @@ class _Compose:
     def download(self, *a, **kw):
         raise AssertionError("a hosted server must not write results to its own disk")
 
+    def simulation(self, simulation_id):
+        # GET /simulations/{id}: compose-api always answers a run's visibility; run 6 is private.
+        _Compose.calls.append(("simulation", simulation_id))
+        return SimpleNamespace(simulation_id=simulation_id, visibility="private" if simulation_id == 6 else "public")
+
+    def change_simulation_visibility(self, simulation_id, visibility):
+        _Compose.calls.append(("change_simulation_visibility", simulation_id, visibility, self.token))
+        return {"visibility": visibility, "simulation_ids": [simulation_id, simulation_id + 1]}
+
     def dataset(self, dataset_id):
-        return SimpleNamespace(size_bytes=10**9 if dataset_id == "huge" else 11)
+        # A "priv..." dataset belongs to private run 6, every other to public run 5.
+        return SimpleNamespace(
+            simulation_id=6 if dataset_id.startswith("priv") else 5,
+            size_bytes=10**9 if dataset_id.endswith("huge") else 11,
+        )
 
     def dataset_content(self, dataset_id):
         _Compose.calls.append(("dataset_content", dataset_id))
@@ -212,6 +226,168 @@ async def test_hosted_fetch_dataset_inline_and_never_writes():
     assert res["download_url"] == "https://compose.example.org/datasets/abc/content"
 
 
+# --- private runs: no download link that would answer 404 -----------------------------------
+
+
+async def test_private_run_results_get_a_note_not_a_dead_link(monkeypatch):
+    """Falsifies: fetch_results hands a signed-in caller a download link to their private run.
+
+    A browser link carries no sign-in, so compose-api answers it 404 for a private run (every
+    signed-in run unless asked public, v0.4.0). The text inline must still come back."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("fetch_results", {"simulation_id": 6})).data
+    assert "download_url" not in res
+    assert res["download_note"].startswith("run 6 is private, so there is no download link")
+    assert 'change_simulation_visibility(6, "public")' in res["download_note"]
+    assert {f["name"]: f for f in res["files"]}["simulation.pbg"]["content"] == '{"ok": true}'
+
+
+@pytest.mark.parametrize("dataset_id", ["priv", "priv-huge"])
+async def test_private_run_datasets_get_a_note_not_a_dead_link(dataset_id):
+    """Falsifies: fetch_dataset links a dataset of a private run, inline or too large to inline."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("fetch_dataset", {"dataset_id": dataset_id})).data
+    assert "download_url" not in res
+    assert res["download_note"].startswith("run 6 is private")
+    assert ("content" in res) == (dataset_id == "priv")
+
+
+async def test_public_run_dataset_too_large_keeps_its_link():
+    """Falsifies: gating links on visibility drops the only way to get a public, too-large dataset."""
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_dataset", {"dataset_id": "huge"})).data
+    assert res["download_url"] == "https://compose.example.org/datasets/huge/content"
+    assert "download_note" not in res
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "kind"),
+    [
+        ("run_biomodel", {"model_id": "BIOMD1"}, "run_biomodel"),
+        ("run_biosimulations_project", {"project_id": "P1"}, "run_biosimulations_project"),
+        ("run_simulation", {"document": DOC}, "submit"),
+    ],
+)
+@pytest.mark.parametrize("visibility", [None, "public", "private"])
+async def test_run_tools_pass_the_asked_visibility(tool, args, kind, visibility):
+    """Falsifies: a run tool drops ``visibility`` (a signed-in caller could never ask for a public run),
+    or sends one nobody asked for (None must leave compose-api's default: private signed in)."""
+    call = dict(args, **({"visibility": visibility} if visibility else {}))
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        await c.call_tool(tool, call)
+    assert _calls(kind)[-1][-1]["visibility"] == visibility
+
+
+async def test_run_tools_refuse_an_unknown_visibility():
+    """Falsifies: a visibility compose-api doesn't know reaches it (the schema allows only two)."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        with pytest.raises(Exception, match="visibility"):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD1", "visibility": "secret"})
+    assert _calls("run_biomodel") == []
+
+
+async def test_change_simulation_visibility_as_the_caller():
+    """Falsifies: the change is made without the caller's own token, or its answer loses the runs
+    that changed with it."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("change_simulation_visibility", {"simulation_id": 6, "visibility": "public"})).data
+    assert _calls("change_simulation_visibility") == [("change_simulation_visibility", 6, "public", "user-token")]
+    assert res == {"simulation_id": 6, "visibility": "public", "simulation_ids": [6, 7]}
+
+
+#: compose-api's own refusal of an anonymous private run (compose_api/authorization.py, ownership_at_submit).
+PRIVATE_NEEDS_SIGN_IN = "A private run needs a signed-in submitter: sign in, or submit it public"
+
+
+async def test_visibility_reaches_compose_api_through_the_real_client(monkeypatch):
+    """Falsifies, with the real compose-api client in place of ``_Compose`` (only the HTTP transport is
+    fake): a run tool sends a visibility nobody asked for (it must be left to compose-api) or drops an
+    asked one; ``_is_public`` misreads a real run detail (a private run gets a link, a public one none);
+    the visibility change is sent wrong or its real answer is lost; or an anonymous caller asking for a
+    private run doesn't see compose-api's reason."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    sent: list[httpx.Request] = []
+    run_routes = {"/sources/biomodels/BIOMD1/run", "/sources/biosimulations/P1/run", "/simulation/run"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        path = request.url.path
+        if request.method == "GET" and path in ("/simulations/5", "/simulations/6"):
+            sim = int(path.rsplit("/", 1)[1])
+            detail = {"simulation_id": sim, "experiment_id": "e", "simulator_id": 1, "container_def_hash": "h"}
+            visibility = "private" if sim == 6 else "public"
+            return httpx.Response(200, json={**detail, "status": "completed", "visibility": visibility})
+        if path == "/results/simulation/results/file":
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("simulation.pbg", "{}")
+            return httpx.Response(200, content=buf.getvalue())
+        if request.method == "PATCH" and path == "/simulations/6":
+            return httpx.Response(200, json={"visibility": "public", "simulation_ids": [6, 7]})
+        if path in run_routes and request.url.params.get("visibility") == "private" and not request.headers.get("authorization"):
+            return httpx.Response(400, json={"detail": PRIVATE_NEEDS_SIGN_IN})
+        return httpx.Response(400, json={"detail": "probe"})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=transport))
+    runs = [
+        ("run_biomodel", {"model_id": "BIOMD1"}),
+        ("run_biosimulations_project", {"project_id": "P1"}),
+        ("run_simulation", {"document": DOC}),
+    ]
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        for tool, args in runs:
+            for visibility in (None, "public"):
+                with pytest.raises(Exception, match="probe"):
+                    await c.call_tool(tool, {**args, **({"visibility": visibility} if visibility else {})})
+        private = (await c.call_tool("fetch_results", {"simulation_id": 6})).data
+        public = (await c.call_tool("fetch_results", {"simulation_id": 5})).data
+        changed = (await c.call_tool("change_simulation_visibility", {"simulation_id": 6, "visibility": "public"})).data
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match=PRIVATE_NEEDS_SIGN_IN):
+            await c.call_tool("run_biomodel", {"model_id": "BIOMD1", "visibility": "private"})
+
+    asked = [(r.url.path, r.url.params.get("visibility")) for r in sent if r.url.path in run_routes]
+    assert asked == [
+        ("/sources/biomodels/BIOMD1/run", None),
+        ("/sources/biomodels/BIOMD1/run", "public"),
+        ("/sources/biosimulations/P1/run", None),
+        ("/sources/biosimulations/P1/run", "public"),
+        ("/simulation/run", None),
+        ("/simulation/run", "public"),
+        ("/sources/biomodels/BIOMD1/run", "private"),
+    ]
+    assert "download_url" not in private and private["download_note"].startswith("run 6 is private")
+    assert public["download_url"] == "https://compose.example.org/results/simulation/results/file?simulation_id=5"
+    assert "download_note" not in public
+    patch = [r for r in sent if r.method == "PATCH"]
+    assert [(r.url.path, json.loads(r.content)) for r in patch] == [("/simulations/6", {"visibility": "public"})]
+    assert changed == {"simulation_id": 6, "visibility": "public", "simulation_ids": [6, 7]}
+
+
+async def test_change_simulation_visibility_needs_an_account():
+    """Falsifies: an anonymous caller's visibility change reaches compose-api, whose 401 the client words
+    as a problem with this session's credentials (none were sent)."""
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(Exception, match="needs a compose-api account"):
+            await c.call_tool("change_simulation_visibility", {"simulation_id": 6, "visibility": "public"})
+    assert _calls("change_simulation_visibility") == []
+
+
+async def test_making_a_run_public_is_marked_destructive_and_the_note_says_ask_first(monkeypatch):
+    """Falsifies: a client that confirms destructive calls lets a model make a run world-readable
+    unasked, or the private-run note invites it to without asking the user."""
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        tool = next(t for t in await c.list_tools() if t.name == "change_simulation_visibility")
+        note = (await c.call_tool("fetch_results", {"simulation_id": 6})).data["download_note"]
+    assert tool.annotations.destructive_hint is True
+    assert "ask the user first" in note
+
+
 # --- anonymous vs account -------------------------------------------------------------------
 
 
@@ -237,6 +413,80 @@ async def test_bearer_header_uploads_content_as_that_user():
     [(_, name, text, kw)] = _calls("submit")
     assert (name, text, kw["tags"]) == ("composite.pbg", DOC, ("viva-mcp",))
     assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+# --- without sign-in (VIVA_MCP_AUTH=none): only one well-formed bearer token is taken ----------
+
+#: Authorization values that are not one well-formed bearer token: another kind of credential, a bare
+#: token, two tokens, and a token over the length cap.
+BAD_AUTHORIZATION = ["Basic dXNlcjpwYXNz", "raw-token", "Bearer a b", "Bearer " + "a" * (server.MAX_BEARER_LENGTH + 1)]
+
+
+def _without_sign_in():
+    """The HTTP app as ``main`` serves it with ``VIVA_MCP_AUTH=none``."""
+    return asgi_server(server.mcp, middleware=server._http_middleware("none"))
+
+
+@pytest.mark.parametrize("header", BAD_AUTHORIZATION)
+async def test_without_sign_in_a_malformed_authorization_header_is_refused(header):
+    """Falsifies: without sign-in, an Authorization header that is not one well-formed bearer token
+    is quietly dropped (the caller then acts anonymously, whose runs are public) or reaches compose-api."""
+    async with _without_sign_in() as app:
+        async with app.http_client() as http:
+            r = await http.post("/mcp", headers={"Authorization": header}, json={})
+        assert r.status_code == 400
+        assert r.headers["www-authenticate"] == 'Bearer error="invalid_request"'
+        assert r.json() == {"error": "invalid_request", "error_description": server.BEARER_REFUSAL}
+        with pytest.raises(Exception, match="Server returned an error response"):  # the MCP client's words for it
+            async with app.client(headers={"Authorization": header}) as c:
+                await c.call_tool("whoami", {})
+    assert _Compose.sessions == []
+
+
+@pytest.mark.parametrize("raw", [b"Bearer abc\xa0", b"\x85Bearer abc", b"Bearer\tabc"])
+async def test_without_sign_in_bytes_a_real_server_passes_through_are_refused(raw):
+    """Falsifies: a header the HTTP server hands on byte for byte (h11 keeps latin-1 bytes such as NBSP,
+    and a tab) is trimmed into a token and sent on. Driven at the ASGI layer, because an HTTP client
+    won't send these bytes."""
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    async def app(scope, receive, send):  # what the check lets through reaches here
+        sent.append({"type": "passed"})
+
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": [(b"authorization", raw)]}
+    await server._BearerOnly(app)(scope, receive, send)
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 400
+
+
+async def test_without_sign_in_two_authorization_headers_are_refused():
+    """Falsifies: with two Authorization headers, one of them is picked silently."""
+    async with _without_sign_in() as app:
+        async with app.http_client() as http:
+            r = await http.post("/mcp", headers=[("Authorization", "Bearer a"), ("Authorization", "Bearer b")], json={})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize("header", ["Bearer user-token", "bearer user-token"])
+async def test_without_sign_in_a_bearer_token_still_reaches_compose_api(header):
+    """The positive control for the refusals above: the check lets a good token (any scheme case) through."""
+    async with _without_sign_in() as app:
+        async with app.client(headers={"Authorization": header}) as c:
+            res = (await c.call_tool("run_simulation", {"document": DOC})).data
+    assert res["simulation_id"] == 7
+    assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+async def test_without_sign_in_no_header_is_still_anonymous():
+    async with _without_sign_in() as app:
+        async with app.client() as c:
+            me = (await c.call_tool("whoami", {})).structured_content
+    assert me["token_source"] == "anonymous"
 
 
 async def test_document_must_be_json():
@@ -453,12 +703,26 @@ async def test_tool_call_log_escapes_caller_supplied_names(caplog):
 def test_main_warns_when_a_server_token_is_set_in_hosted_mode(monkeypatch, caplog):
     """Falsifies: a hosted server silently lets every anonymous caller act as its own account (finding 5)."""
     monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setenv("COMPOSE_API_TOKEN", "service-token")
     monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
     monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
     caplog.set_level("WARNING", logger="viva_mcp")
     server.main()
     assert any("COMPOSE_API_TOKEN is set on a hosted server" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("transport, warned", [("http", True), ("stdio", False)])
+def test_main_warns_when_callers_do_not_sign_in(monkeypatch, caplog, transport, warned):
+    """Falsifies: a server reachable over HTTP without sign-in starts silently, though anyone who can
+    reach it may call it and callers' tokens are sent on to compose-api."""
+    monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
+    monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", transport])
+    caplog.set_level("WARNING", logger="viva_mcp")
+    server.main()
+    assert any("VIVA_MCP_AUTH=none" in r.getMessage() for r in caplog.records) is warned
 
 
 async def test_run_budget_is_global_and_not_drained_by_refused_uploads(monkeypatch):
@@ -504,6 +768,7 @@ async def test_catalog_cached_for_anonymous_only():
 
 def test_main_http_turns_on_hosted_mode_and_installs_policy_once(monkeypatch):
     monkeypatch.delenv("VIVA_MCP_HOSTED")
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
     monkeypatch.setattr("sys.argv", ["viva-mcp", "--transport", "http"])
     server.main()
@@ -539,7 +804,6 @@ def test_hosted_logging_keeps_request_addresses_out(monkeypatch):
     """
     import logging
 
-    import httpx
     from compose_api_client.ext import ComposeSession
 
     root = logging.getLogger()
@@ -679,7 +943,7 @@ async def test_read_results_table_refuses_what_it_cannot_read(monkeypatch):
     with pytest.raises(Exception, match="greater than or equal to 2"):
         await _read(sid, max_rows=1)
     monkeypatch.setenv("VIVA_MCP_FETCH_MAX_BYTES", "10")
-    with pytest.raises(Exception, match="too large for this server to read"):
+    with pytest.raises(Exception, match="too large for this server to read .*download link when the run is public"):
         await _read(sid)
     monkeypatch.delenv("VIVA_MCP_FETCH_MAX_BYTES")
     with pytest.raises(Exception, match="is not UTF-8 text"):

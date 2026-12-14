@@ -132,6 +132,7 @@ async def test_all_expected_tools_registered():
         "read_results_table",
         "list_simulations",
         "cancel_simulation",
+        "change_simulation_visibility",
         # P2
         "simulation_detail",
         "simulation_events",
@@ -146,7 +147,18 @@ async def test_all_expected_tools_registered():
         "run_biosimulations_project",
         "search_biomodels",
         "run_biomodel",
+        # interactive visualization (MCP Apps)
+        "visualize_run",
     } <= names
+
+
+async def test_every_tool_says_whether_it_changes_anything():
+    """Falsifies: a tool reaches clients without annotations, so they can't tell a read from a run
+    (one merge already left ``read_results_table`` without them)."""
+    async with Client(server.mcp) as c:
+        tools = await c.list_tools()
+    missing = [t.name for t in tools if t.annotations is None or t.annotations.readOnlyHint is None]
+    assert missing == []
 
 
 @pytest.mark.asyncio
@@ -295,17 +307,21 @@ def test_main_defaults_to_stdio(monkeypatch):
 
 def test_main_http_transport_from_flags(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
     monkeypatch.setattr(
         "sys.argv",
         ["viva-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "9000", "--path", "/x"],
     )
     server.main()
+    middleware = calls["kw"].pop("middleware")
     assert calls["kw"] == {"transport": "http", "host": "0.0.0.0", "port": 9000, "path": "/x"}
+    assert [m.cls for m in middleware] == [server._BearerOnly]  # no sign-in: the header check is on
 
 
 def test_main_http_transport_from_env(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setenv("VIVA_MCP_TRANSPORT", "http")
     monkeypatch.setenv("VIVA_MCP_PORT", "7070")
     monkeypatch.setattr("sys.argv", ["viva-mcp"])
@@ -337,9 +353,26 @@ def test_token_from_request_strips_bearer(monkeypatch):
     assert server._token_from_request() == "abc.def"
 
 
-def test_token_from_request_accepts_raw_token(monkeypatch):
-    _patch_headers(monkeypatch, {"authorization": "rawtoken123"})
-    assert server._token_from_request() == "rawtoken123"
+@pytest.mark.parametrize("header", [
+    "rawtoken123",  # no scheme
+    "Basic dXNlcjpwYXNz",  # another kind of credential
+    "Bearer",  # no token
+    "Bearer a b",  # two tokens
+    "Bearer abc,def",  # a character a bearer token can't hold
+    "Bearer " + "a" * (server.MAX_BEARER_LENGTH + 1),  # too long
+    "Bearer abc\xa0",  # whitespace that isn't HTTP's (a server passes latin-1 bytes through)
+    "\x85Bearer abc",
+])
+def test_token_from_request_takes_only_a_bearer_token(monkeypatch, header):
+    """Falsifies: something other than one well-formed bearer token is sent on to compose-api."""
+    _patch_headers(monkeypatch, {"authorization": header})
+    assert server._token_from_request() is None
+
+
+def test_bearer_scheme_is_case_insensitive_and_any_length_up_to_the_cap(monkeypatch):
+    longest = "a" * server.MAX_BEARER_LENGTH
+    _patch_headers(monkeypatch, {"authorization": f"bearer  {longest}"})
+    assert server._token_from_request() == longest
 
 
 def _record_session_token(monkeypatch):
@@ -376,3 +409,25 @@ def test_session_anonymous_when_no_token(monkeypatch):
     captured = _record_session_token(monkeypatch)
     _REAL_SESSION()
     assert captured["token"] is None
+
+
+def test_reach_hint_names_host_and_offline_fallback(monkeypatch):
+    # stdio (non-hosted): a blocked host should get actionable guidance — the
+    # host to allow-list and the viva-local offline fallback (the Claude
+    # cloud-session dead-end this fixes).
+    monkeypatch.setattr(server, "_hosted", lambda: False)
+    monkeypatch.setattr(server, "_public_url", lambda: "https://compose.cam.uchc.edu")
+    msg = server._reach_hint("Connection refused")
+    assert "compose.cam.uchc.edu" in msg
+    assert "Capabilities" in msg
+    assert "viva-local" in msg
+
+
+def test_reach_hint_hosted_does_not_suggest_client_allowlist(monkeypatch):
+    # hosted: the caller doesn't control our network, so don't tell them to
+    # allow-list a host — just name what we couldn't reach.
+    monkeypatch.setattr(server, "_hosted", lambda: True)
+    monkeypatch.setattr(server, "_public_url", lambda: "https://compose.cam.uchc.edu")
+    msg = server._reach_hint("Connection refused")
+    assert "compose.cam.uchc.edu" in msg
+    assert "Capabilities" not in msg
