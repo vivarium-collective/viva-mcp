@@ -1,14 +1,14 @@
 # Getting started
 
 This page takes you from nothing to a plotted simulation. You'll add the viva-mcp connector to Claude,
-turn it on in a chat, check that it can reach the simulation service, run a published model, and plot
-the result.
+sign in, turn it on in a chat, check that it can reach the simulation service, run a published model,
+and plot the result.
 
 :::{admonition} Status as of {{ asof }}
 :class: warning
 
-The connector's address, `https://compose.cam.uchc.edu/mcp`, is being deployed and isn't reachable
-yet, so Step 1 will fail until it is. [Status and roadmap](status-and-roadmap.md) tracks it. To hear
+The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, is being deployed and isn't reachable yet, so
+Step 1 will fail until it is. [Status and roadmap](status-and-roadmap.md) tracks it. To hear
 when it changes, watch the project's
 [releases on GitHub](https://github.com/vivarium-collective/viva-mcp/releases).
 :::
@@ -20,8 +20,12 @@ when it changes, watch the project's
   Enterprise an admin turns it on, and it isn't available to some organizations yet. If you see
   **Request access** at [claude.ai/science](https://claude.ai/science), selecting it asks your admin
   ([Anthropic's FAQ](https://claude.com/docs/claude-science/migration-faq)).
-- **No other account.** You don't need a compose-api account to search for and run published models.
-  Those runs are **public**: anyone can see them and their results ([Privacy](reference/privacy.md)).
+- **A compose-api account with access to the connector.** compose-api is the simulation service the
+  connector runs on. You create an account with its
+  [command-line tool](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md)
+  (`compose-api auth signup`). During the trial the connector is open only to accounts that have been
+  given access: ask on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
+  Your runs are **private** unless you make them public ([Privacy](reference/privacy.md)).
 - **Coming from the old Claude Science app?** The standalone Claude Science desktop app stops working
   on 16 December 2026, or 8 January 2027 on Enterprise plans. Connectors you added there don't move
   over by themselves. On Pro, Max and Ultra, the last screen of the move has an **Add** button for
@@ -33,7 +37,7 @@ viva-mcp isn't in Claude's connector directory yet {bdg-secondary}`Planned`, so 
 *custom connector* by its address:
 
 ```text
-https://compose.cam.uchc.edu/mcp
+https://mcp.compose.cam.uchc.edu/mcp
 ```
 
 How you add it depends on your plan. The menu names below come from
@@ -47,8 +51,9 @@ Claude's screens change from time to time; if yours look different, follow that 
    this is **Customize > Connectors**, or **Plugins**, whichever yours shows.
 2. Select **Add**, then **Add custom connector**.
 3. Paste the address above, and `viva-mcp` as the name if it asks for one. Click **Continue**.
-4. When it asks how people sign in, choose **No sign-in**. viva-mcp has no sign-in yet.
-5. Click **Add**. If the connector then shows **Connect**, click it.
+4. When it asks how people sign in, choose **OAuth** (on some screens, **Sign in now**). Keep the
+   OAuth client setting Claude selects; you don't need a client ID or secret.
+5. Click **Add**, then **Connect**, and sign in as described in Step 2.
 :::
 
 :::{tab-item} Team or Enterprise
@@ -60,22 +65,33 @@ custom role includes managing the organization's libraries.
 2. Select **Add** (or **Add connector**), then the option for a custom connector. If asked for the
    type, choose **Web**.
 3. Paste the address above. If the dialog shows **Continue**, click it.
-4. Use `viva-mcp` as the name, and choose **No sign-in** for how people sign in.
+4. Use `viva-mcp` as the name, and choose **OAuth** (on some screens, **Sign in now**) for how people
+   sign in. Keep the OAuth client setting Claude selects.
 5. Click **Add**.
 
 Each member then opens
 [claude.ai/customize/connectors/yours](https://claude.ai/customize/connectors/yours), finds viva-mcp,
-and clicks **Connect**.
+clicks **Connect**, and signs in with their own compose-api account (Step 2).
 :::
 
 ::::
 
-## Step 2: Turn it on in a chat
+## Step 2: Sign in
+
+**Connect** opens viva-mcp's **Application Access Request** page, asking you to let Claude use the
+connector for you. Click **Allow Access**, and compose-api's sign-in page follows: sign in with your
+compose-api account. You're then returned to Claude, and the connector shows as connected. Claude
+remembers the sign-in, so you don't sign in for each chat; if it asks you to sign in again, do.
+
+During the trial, only accounts that have been given access can sign in. Any other account is refused
+at sign-in, so connecting fails ([Troubleshooting](troubleshooting.md#signing-in-fails)).
+
+## Step 3: Turn it on in a chat
 
 Start a new chat. Click **+** in the message box, find **viva-mcp** under **Connectors** (or
 **Plugins**), and switch it on.
 
-## Step 3: Decide what Claude may do without asking
+## Step 4: Decide what Claude may do without asking
 
 Claude can ask for your approval before it uses one of the connector's tools. When it asks, choose
 **Allow once**, or **Always allow** to stop being asked for that tool
@@ -85,10 +101,11 @@ You can also set every tool in advance: open
 [claude.ai/customize/connectors/yours](https://claude.ai/customize/connectors/yours), select viva-mcp,
 and under **Tool permissions** choose **Always allow**, **Needs approval** or **Blocked** for each
 tool. Three tools start computation on the shared service: `run_biomodel`,
-`run_biosimulations_project` and `run_simulation`. A sensible setup is **Needs approval** for those
-three and **Always allow** for the rest, which only read.
+`run_biosimulations_project` and `run_simulation`. Two change things: `cancel_simulation` and
+`change_simulation_visibility`. A sensible setup is **Needs approval** for those five and
+**Always allow** for the rest, which only read.
 
-## Step 4: Check the connection
+## Step 5: Check the connection
 
 Ask Claude:
 
@@ -97,13 +114,13 @@ Ask Claude:
 Claude uses the `whoami` tool. Claude may put the answer in its own words; what matters is:
 
 - **It's the hosted connector** (`hosted: true`).
-- **You're anonymous** (`token_source: anonymous`): no account is in use. That's expected.
+- **You're signed in** (`token_source: sign-in`), with your compose-api account under `principal`.
 - **The service answered**: there's a `health` entry with compose-api's version number.
 
 If there's a `health_error` entry instead, the connector is up but can't reach compose-api right now.
 If the tool call fails altogether, see [Troubleshooting](troubleshooting.md#connecting).
 
-## Step 5: Run your first model
+## Step 6: Run your first model
 
 The repressilator is a classic small model: three genes that switch each other off in a ring. Ask:
 
@@ -115,11 +132,12 @@ model this size finishes in about half a minute. Then ask:
 
 > *"Are they finished? If so, what results did the COPASI run produce?"*
 
-Claude lists the result files and a **download link** to all of them. The small files come with
-their text. The tables of numbers are larger than the connector passes into a chat at once
-({{ inline }}), so they're listed without their contents. Step 6 gets their numbers.
+Claude lists the result files. The small files come with their text. The tables of numbers are
+larger than the connector passes into a chat at once ({{ inline }}), so they're listed without their
+contents. Step 7 gets their numbers. The runs are private, so there's no download link; to share them
+or get one, ask Claude to make them public ([Read results](guides/read-results.md#getting-the-whole-files)).
 
-## Step 6: Plot it
+## Step 7: Plot it
 
 Ask:
 

@@ -5,7 +5,8 @@ works with you. This one lets Claude run biological simulations for you on **com
 simulation service run by UConn Health. Claude can find a published model, run it on one or more
 simulators, check on the runs, and fetch the results, all from your chat.
 
-You don't install anything. You add the connector to Claude once, then ask in ordinary language:
+You don't install anything. You add the connector to Claude once, sign in with your compose-api
+account, then ask in ordinary language:
 
 > *"Find the repressilator model on BioModels and run it with COPASI and Tellurium."*
 
@@ -14,21 +15,22 @@ Claude finds the model, starts the runs, checks on them, and tells you what they
 :::{admonition} Status as of {{ asof }}
 :class: warning
 
-The connector's public address, `https://compose.cam.uchc.edu/mcp`, is **being deployed and isn't
-reachable yet**, so you can't add the connector to Claude today. Everything marked "Built" below works
-as soon as the address is live. [Status and roadmap](status-and-roadmap.md) tracks it.
+The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, is **being deployed and isn't reachable yet**, so
+you can't add the connector to Claude today. Everything marked "Built" below works as soon as the
+address is live. Use starts as a **trial**: you sign in with a compose-api account that has been given
+access to the connector. [Status and roadmap](status-and-roadmap.md) tracks it.
 :::
 
 ## What it does
 
 | You want to… | Status |
 |---|---|
-| Search the BioModels and BioSimulations libraries of published models | {bdg-success}`Built`, no account needed |
-| Run a published model on one or more simulators, and get its results | {bdg-success}`Built`, no account needed |
-| Check on a run: is it finished, what happened, why did it fail | {bdg-success}`Built` |
+| Sign in with your compose-api account; your runs are private unless you make them public | {bdg-success}`Built` |
+| Search the BioModels and BioSimulations libraries of published models | {bdg-success}`Built` |
+| Run a published model on one or more simulators, and get its results | {bdg-success}`Built` |
+| Check on a run: is it finished, what happened, why did it fail; cancel your own runs | {bdg-success}`Built` |
 | See which process and step classes the service offers for your own models | {bdg-success}`Built` |
-| Run **your own** model (a process-bigraph composite) | {bdg-secondary}`Planned`: needs a compose-api account, which you can't connect from Claude yet ([Your own model](guides/your-own-model.md)) |
-| Sign in with your own compose-api account, so your runs are private | {bdg-secondary}`Planned` |
+| Run **your own** model (a process-bigraph composite) | {bdg-success}`Built` ([Your own model](guides/your-own-model.md)) |
 | Find viva-mcp in Claude's connector directory | {bdg-secondary}`Planned` |
 
 ## Start here

@@ -30,9 +30,8 @@ check is a request, so for long runs, check every minute or so rather than every
 ([Limits](../reference/limits.md)).
 
 :::{note}
-**A run that stays `submitting`.** Runs started without an account share a limited number of places on
-the cluster with everyone else. When those are full, compose-api holds new runs back, and they show
-`submitting` until a place frees up. Ask for the run's details (next section): they show its place in
+**A run that stays `submitting`.** At busy times compose-api holds new runs back until there's room on
+the cluster, and they show `submitting` meanwhile. Ask for the run's details (next section): they show its place in
 the queue. A misspelt id also shows `submitting`, because compose-api can't tell an unknown run from
 one that hasn't reached the cluster. If the details say the run doesn't exist, check the id.
 :::
@@ -86,16 +85,13 @@ stages. Many runs, small published models included, record no trace; then the an
 > *"What are the 5 most recent completed runs?"*
 
 Claude uses `list_simulations`, which lists recent runs on the service, newest first, optionally only
-those with a given status. Without an account you see **everyone's public runs**, not just yours, so
-look for your ids or the `viva-mcp` label. Listing only *your* runs needs an account
-{bdg-secondary}`Planned`.
+those with a given status. You see your own runs and everyone's public runs. To see only yours, ask
+for them: *"List my 5 most recent runs."*
 
 ## Stopping a run
 
-{bdg-warning}`Needs an account`: cancelling a run (`cancel_simulation`) needs a compose-api account,
-which you can't connect from Claude yet {bdg-secondary}`Planned`. So for now, a run started through the
-connector can't be cancelled. If it runs too long, the cluster stops it (status `timeout`).
+> *"Cancel run 14377."*
 
-If you try anyway, the message talks about signing in again and `auth0_domain` settings. You don't need
-to change anything: it means cancelling needs an account
-([Troubleshooting](../troubleshooting.md#a-message-about-signing-in-again)).
+Claude uses `cancel_simulation`. You can cancel your own runs, and runs started without an account.
+Someone else's run is refused ([Troubleshooting](../troubleshooting.md#refused-the-run-isnt-yours)). A run nobody cancels and
+that runs too long is stopped by the cluster (status `timeout`).

@@ -41,16 +41,16 @@ html_css_files = ["viva.css"]
 html_sidebars = {"**": []}
 
 # The date the status notes describe (index, getting-started, status-and-roadmap, your-own-model).
-ASOF = "9 December 2026"
+ASOF = "14 December 2026"
 
 # The connector's limits as a user meets them in production: deploy/kustomize/vxrails/deployment.yaml, else the
 # default in viva_mcp/server.py. Pages use them as {{ name }} (they render in text and titles, not in code or link targets),
 # and tests/test_docs.py checks every value against those two sources.
+# Only the limits a signed-in reader can meet (production runs VIVA_MCP_AUTH=auth0): not the shared anonymous
+# request allowance (VIVA_MCP_ANON_RPS / _BURST) nor the anonymous catalog cache (VIVA_MCP_CACHE_TTL).
 LIMITS = {
     "runs_per_hour": "60",  # VIVA_MCP_RUNS_PER_HOUR
     "run_burst": "10",  # VIVA_MCP_RUN_BURST
-    "anon_rps": "20",  # VIVA_MCP_ANON_RPS
-    "anon_burst": "100",  # VIVA_MCP_ANON_BURST
     "rate_rps": "5",  # VIVA_MCP_RATE_RPS
     "rate_burst": "30",  # VIVA_MCP_RATE_BURST
     "fetch_slots": "2",  # VIVA_MCP_FETCH_CONCURRENCY
@@ -58,6 +58,5 @@ LIMITS = {
     "inline": "64 KB",  # VIVA_MCP_INLINE_MAX_BYTES
     "document": "1 MB",  # VIVA_MCP_MAX_DOCUMENT_BYTES
     "dataset_max": "64 MB",  # VIVA_MCP_FETCH_MAX_BYTES
-    "cache": "5 minutes",  # VIVA_MCP_CACHE_TTL
 }
 myst_substitutions = {"asof": ASOF, **LIMITS}

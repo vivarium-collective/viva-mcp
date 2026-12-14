@@ -11,8 +11,9 @@ terminal; the setup details are in the project's
 | | Hosted (this guide) | On your computer |
 |---|---|---|
 | Install | Nothing | `uv` (a Python package runner), which fetches viva-mcp itself |
-| Your own composites | Needs an account, which you can't connect yet | Works with a compose-api access token set on your computer |
-| Files | Send the composite's text; results come into the chat, plus a link | Can submit a composite by its file path: a `.pbg` file, or an `.omex` archive that bundles one with the files it refers to; results are saved to a folder |
+| Signing in | Your compose-api account, through Claude's **Connect** | A compose-api access token set on your computer, or none (anonymous, public runs) |
+| Your own composites | Work once you're signed in | Work with a compose-api access token set on your computer |
+| Files | Send the composite's text; results come into the chat, with a link for a public run | Can submit a composite by its file path: a `.pbg` file, or an `.omex` archive that bundles one with the files it refers to; results are saved to a folder |
 | Waiting for a run | Start it, then check back | Can also wait for the run to finish in one step |
 | Limits | The shared [limits](reference/limits.md) | compose-api's own limits only |
 

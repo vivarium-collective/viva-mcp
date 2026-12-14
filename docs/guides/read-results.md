@@ -19,7 +19,8 @@ Claude uses `fetch_results`. The answer always has:
 2. **The text of the smallest files.** Files are taken smallest first until {{ inline }} of text has
    been passed into the chat. A file that didn't fit is listed without its text (marked
    *truncated*). A file that isn't text is marked *binary*.
-3. **A download link** to all the files together, as one `.zip` file.
+3. For a **public** run, **a download link** to all the files together, as one `.zip` file. A private
+   run has none; the answer says so instead.
 
 ## What the files are
 
@@ -70,8 +71,10 @@ runs: *"Compare PY in runs 14377 and 14378."*
 
 To keep a run's files, or to open them in your own software, ask Claude for the **download link**. It
 looks like `https://compose.cam.uchc.edu/results/simulation/results/file?simulation_id=14377` and
-downloads everything as one `.zip` file. For a public run anyone can open it, no sign-in needed. Claude
-itself usually can't open that link: the code it runs and its web fetching are often not allowed to
+downloads everything as one `.zip` file, with no sign-in. That's why only a **public** run has one: a
+private run's link wouldn't open. To get a link for a private run, ask Claude to make it public first
+(*"Make run 14377 public and give me the download link"*); anyone with the link can then open it.
+Claude itself usually can't open that link: the code it runs and its web fetching are often not allowed to
 reach that address, which is why the connector passes the numbers instead.
 
 ## Asking for particular files
@@ -94,10 +97,11 @@ simulation archive.
 > *"Does run 14377 have any datasets?"*
 
 Claude uses `list_datasets`, then `fetch_dataset` for one you pick. A dataset up to {{ inline }} comes
-with its text; a larger one comes as its size and a download link. For the numbers in a large table,
+with its text; a larger one comes as its size, and with a download link if its run is public. For the numbers in a large table,
 Claude uses `read_results_table` instead.
 
 ## Someone else's run
 
-Runs started without an account are public, so if a colleague gives you a simulation id, you can ask
-Claude about that run and fetch its results like your own.
+If a colleague has made a run public and gives you its simulation id, you can ask Claude about that
+run and fetch its results like your own. A run they haven't made public is invisible to you: the
+connector answers that nothing was found.

@@ -65,8 +65,7 @@ compose-api also runs models built with **process-bigraph**, the modelling frame
 project. A process-bigraph model is called a **composite**: separate pieces of simulation code wired
 together. Each piece is a **process**, which changes state over time, or a **step**, which computes
 something once from its inputs. A composite is written down as a structured text file in JSON format,
-with the extension `.pbg`. Running your own composite needs a compose-api account; see
-[Your own model](guides/your-own-model.md).
+with the extension `.pbg`. See [Your own model](guides/your-own-model.md).
 
 ## Runs, ids and results
 
@@ -89,11 +88,12 @@ numbers (CSV files), a plot description, and copies of the model and the simulat
 
 compose-api decides who can see a run:
 
-- A run started **without an account** is **public**. Anyone can list it and download its results.
-  Every run you start through the connector today is like this.
-- A run started **with an account** belongs to that account and is **private** unless its owner makes
-  it public. {bdg-secondary}`Planned` for connector users: you can't connect an account from Claude
-  yet.
+- A run you start through the connector belongs to your account and is **private**: only you (and
+  compose-api's administrators) can see it, unless you ask for it to be public when you start it, or make it public later.
+- A **public** run can be listed by anyone, and anyone can read and download its results. Runs other
+  people made public, and runs started without any account (outside the connector), are public.
+- Only a public run's results come with a **download link**: a link opened in a browser carries no
+  sign-in, so a private run's link wouldn't open.
 
 Every run started through the connector carries the label `viva-mcp`. See
 [Privacy](reference/privacy.md).
@@ -150,4 +150,4 @@ SLURM
 
 Token
 : A credential that proves who you are to compose-api, the thing a compose-api account sign-in
-  produces. The connector says `token_source: anonymous` when there's none, which is normal today.
+  produces. When you're signed in, the connector says `token_source: sign-in`.

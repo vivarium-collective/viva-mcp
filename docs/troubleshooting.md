@@ -16,11 +16,33 @@ connector says; Claude usually passes it on, sometimes in its own words.
 
 ### Adding the connector fails, or Claude can't reach it
 
-The address must be exactly `https://compose.cam.uchc.edu/mcp`. If it's right and still fails, the
-service may be down, or (before launch) not deployed yet ([Status and roadmap](status-and-roadmap.md)).
+The address must be exactly `https://mcp.compose.cam.uchc.edu/mcp`. If it's right and still fails, the service
+may be down, or (before launch) not deployed yet ([Status and roadmap](status-and-roadmap.md)).
+
+When you add it, choose **OAuth** (or **Sign in now**) for how people sign in. A connector added with
+**No sign-in** can't work: remove it and add it again ([Getting started](getting-started.md#step-1-add-the-connector)).
 
 A brief "service unavailable" error at very busy moments comes from a safety limit in front of the
 connector. Wait a minute and try again.
+
+### Signing in fails
+
+**Connect** shows viva-mcp's **Application Access Request** page (click **Allow Access**), then
+compose-api's sign-in page.
+
+- **Connecting fails right after you sign in** (access denied): your account may not have been given
+  access to the connector. During the trial, access is by request: ask on the
+  [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues), naming the account you
+  signed in with.
+- **Any other error**, or you aren't returned to Claude: try **Connect** again. If it keeps failing,
+  report what the page said on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
+
+### Connected, but Claude sees no tools
+
+An account without access should be stopped at sign-in, so a connector that signs in but offers
+Claude no tools (calls are refused with *"insufficient permissions"*) points to a setup problem on
+the service's side. Report it on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues),
+naming the account you signed in with.
 
 ### The connection check shows `health_error`
 
@@ -37,8 +59,9 @@ it lasts, report it on the [issue tracker](https://github.com/vivarium-collectiv
 uploading your own composite needs a compose-api account (connect with your compose-api token). Without one, run a curated public model: search_biosimulations + run_biosimulations_project, or search_biomodels + run_biomodel.
 ```
 
-Running your own composite needs a compose-api account, which you can't connect from Claude yet.
-Nothing was started. Run a published model instead, or see [Your own model](guides/your-own-model.md).
+The connector has no compose-api account to run as. Signed in to the hosted connector you shouldn't
+see this; it comes from a connector on your own computer with no credential set. Nothing was started
+([Your own model](guides/your-own-model.md)).
 
 ### The run budget
 
@@ -83,7 +106,7 @@ ends with where the JSON goes wrong. Ask Claude to check the composite and send 
 If compose-api finds something wrong with a composite, the message says the request was rejected as
 invalid, followed by compose-api's reasons, one per line starting with `-`: for example a class the
 service doesn't have, or a missing field. Ask Claude to fix those points and send it again. The
-[catalog](guides/your-own-model.md#explore-the-classes-you-can-build-with-works-today) shows which
+[catalog](guides/your-own-model.md#explore-the-classes-you-can-build-with) shows which
 classes exist.
 
 ### Files on your computer, waiting, or saving to a folder
@@ -127,24 +150,40 @@ A message ending like this:
 nothing was found at GET /results/simulation/results/file (HTTP 404)
 ```
 
-means the run hasn't finished, so there are no results yet. Check its status first, and ask for results
-once it's `completed` ([Check on a run](guides/check-on-a-run.md#is-it-finished)). The same message
-naming `/simulations/…` (from asking for a run's details) means compose-api has no run with that id:
-check the id.
+means compose-api has no results you may read for that run. Most often the run hasn't finished: check
+its status first, and ask for results once it's `completed`
+([Check on a run](guides/check-on-a-run.md#is-it-finished)). If it has completed, check the id: a run
+that doesn't exist, or someone else's private run, answers the same way.
+
+The same message naming `/simulations/…` (from asking for a run's details, or from `fetch_results`,
+which looks the run up first) means compose-api has no run with that id that you may see: check the
+id. Someone else's private run answers the same way.
 
 ### A run stays `submitting`
 
-`submitting` usually lasts seconds. At busy times compose-api holds runs started without an account
-until a place on the cluster frees up, and they show `submitting` meanwhile. Ask for the run's
+`submitting` usually lasts seconds. At busy times compose-api holds runs back until there's room on
+the cluster, and they show `submitting` meanwhile. Ask for the run's
 details: they show its place in the queue. A misspelt id also shows `submitting`. If the details then
 say nothing was found, the id is wrong ([Check on a run](guides/check-on-a-run.md#is-it-finished)).
 
+### Refused: the run isn't yours
+
+Cancelling a run, or changing whether it's public, can fail with a message like *"the API refused …
+for this account (HTTP 403); signing in again will not change that"*. The run belongs to another
+account. You can cancel your own runs and runs started without an account, and change the
+visibility of your own runs only; a run started without an account always stays public. Signing in
+again won't change this.
+
+Changing a run's visibility can also fail with *"the API answered PATCH … with HTTP 409"*: the run was
+started together with runs (one comparison) that aren't all yours, so they can't change together.
+
 ### A message about signing in again
 
-Cancelling a run without an account gives a message like *"the API rejected this session's credentials
-and this session cannot be renewed; sign in again…"*, mentioning `auth0_domain` settings. You don't
-need to change anything. It means cancelling needs a compose-api account, which you can't connect from
-Claude yet ([Check on a run](guides/check-on-a-run.md#stopping-a-run)).
+A message like *"the API rejected this session's credentials … sign in again"* (it may mention
+`auth0_domain` settings, or say *"the simulation was not submitted"*, even when you were cancelling a
+run) means compose-api didn't accept your sign-in, and the request didn't go through. On the hosted
+connector, disconnect it and **Connect** again ([Getting started](getting-started.md#step-2-sign-in)),
+then ask again. On your own computer, the connector has no valid compose-api credential set.
 
 ### Changing whether a run is public
 
@@ -154,8 +193,12 @@ Claude yet ([Check on a run](guides/check-on-a-run.md#stopping-a-run)).
 changing a run's visibility needs a compose-api account, and only the run's owner may change it; a run submitted without one is always public
 ```
 
-Only the account that started a run can make it public or private. A run started without an
-account is public and stays public.
+Claude gets this from a connector that has no compose-api account (on your own computer with no
+credential set). On the hosted connector you're always signed in, so you won't see it there; a
+refusal there is covered in [Refused: the run isn't yours](#refused-the-run-isnt-yours).
+
+Only the account that started a run (or an administrator) can make it public or private. A run
+started without an account is public and stays public.
 
 ### Results came back without the numbers
 
@@ -164,7 +207,7 @@ The tables of numbers are usually larger than the {{ inline }} the connector pas
 numbers, such as a plot or a peak, and Claude reads them with `read_results_table`
 ([Read results](guides/read-results.md#getting-the-numbers-into-your-chat)).
 
-If Claude instead tries to download the link with its own code or web fetching, it usually fails: that
+If Claude instead tries to download a public run's link with its own code or web fetching, it usually fails: that
 address is often blocked for Claude. Ask it to use `read_results_table`.
 
 ### Reading a results table
@@ -242,8 +285,8 @@ link for the whole set.
 run 14379's results are not a readable archive
 ```
 
-The run's files aren't in a form the connector can read. Use the download link to look at them
-yourself, and report the simulation id on the
+The run's files aren't in a form the connector can read. If the run is public, use its download link
+to look at them yourself. Either way, report the simulation id on the
 [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
 
 ### Playing a run as a movie
@@ -281,8 +324,8 @@ Rate limit exceeded for anonymous callers; try again shortly
 Rate limit exceeded for this token; try again shortly
 ```
 
-Too many requests in a short time: from everyone without an account together (first message), or
-from one account (second; accounts are {bdg-secondary}`Planned`). Wait a few seconds. If Claude is
+Too many requests in a short time: from your account (second message), or, on a connector without
+sign-in, from everyone together (first). Wait a few seconds. If Claude is
 checking a run repeatedly, ask it to check once a minute.
 
 ## Still stuck?

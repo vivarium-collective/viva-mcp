@@ -16,6 +16,8 @@ import re
 import runpy
 from pathlib import Path
 
+from fastmcp import FastMCP
+
 from viva_mcp import server
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,7 +113,36 @@ def _limit(name: str) -> float:
     raise AssertionError(f"{name} is neither set in deployment.yaml nor read in server.py")
 
 
+def _signed_in_in_production() -> bool:
+    return re.search(r'\{name: VIVA_MCP_AUTH, value: "auth0"\}', DEPLOYMENT) is not None
+
+
+def _unreachable_when_signed_in() -> set[str]:
+    """The limits no caller meets on a server where everyone signs in.
+
+    The anonymous request allowance: a request without a sign-in is refused before any tool
+    (test_sign_in.py::test_no_token_and_foreign_tokens_get_401), so the anonymous bucket is never used.
+    The catalog cache: read from what the hosted policy installs when callers sign in.
+    """
+    probe = FastMCP("probe")
+    saved, server.mcp.auth = server.mcp.auth, object()  # _signed_in() reads the module's server
+    try:
+        server._install_hosted_middleware(probe)
+    finally:
+        server.mcp.auth = saved
+    cached = any(isinstance(m, server._AnonymousCatalogCache) for m in probe.middleware)
+    return {"anon_rps", "anon_burst"} | (set() if cached else {"cache"})
+
+
 def _expected_limits() -> dict[str, str]:
+    """The limits a reader of the guide can meet on the production connector, as the pages state them."""
+    limits = _server_limits()
+    if _signed_in_in_production():
+        limits = {k: v for k, v in limits.items() if k not in _unreachable_when_signed_in()}
+    return limits
+
+
+def _server_limits() -> dict[str, str]:
     n = lambda name: f"{_limit(name):g}"  # noqa: E731 - 20.0 -> "20"
     return {
         "runs_per_hour": n("VIVA_MCP_RUNS_PER_HOUR"),

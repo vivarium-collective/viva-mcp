@@ -1,6 +1,6 @@
 # Run a published model
 
-You can run any model from **BioModels**, or any project from **BioSimulations**, without an account.
+You can run any model from **BioModels**, or any project from **BioSimulations**.
 This page covers both, what Claude gets back, and what to ask next. If you haven't added the connector
 yet, start with [Getting started](../getting-started.md).
 
@@ -8,8 +8,9 @@ yet, start with [Getting started](../getting-started.md).
 ```
 
 :::{note}
-Runs started without an account are **public**: anyone can see them and download their results. That
-suits published models, which are public already ([Privacy](../reference/privacy.md)).
+Your runs are **private** unless you ask for them to be public, for example *"Run BIOMD0000000012
+with COPASI, and make the runs public"*. A public run's results come with a download link
+([Privacy](../reference/privacy.md)).
 :::
 
 ## What you can choose
@@ -100,7 +101,8 @@ simulators runs all three, and the comparison note above applies.
 ## Prompts to try
 
 - *"Find a circadian clock model on BioModels and run it with COPASI and Tellurium."*
-- *"Run BIOMD0000000012 with Tellurium only. When it's done, give me the download link."*
+- *"Run BIOMD0000000012 with Tellurium only, as a public run. When it's done, give me the download
+  link."*
 - *"What models does BioModels have on glycolysis? List five."*
 
 ## If something goes wrong

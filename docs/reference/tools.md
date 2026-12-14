@@ -2,10 +2,11 @@
 
 The connector gives Claude the tools below. You never have to name a tool; describe what you want and
 Claude picks. Knowing them helps you follow what Claude is doing, and set
-[tool permissions](../getting-started.md#step-3-decide-what-claude-may-do-without-asking) sensibly.
+[tool permissions](../getting-started.md#step-4-decide-what-claude-may-do-without-asking) sensibly.
 
 **Starts runs** marks the three tools that start computation on the shared service and use the
-[run budget](limits.md#the-run-budget). Every other tool only reads.
+[run budget](limits.md#the-run-budget). `cancel_simulation` and `change_simulation_visibility` change
+your runs. Every other tool only reads.
 
 ```{include} ../_snippets/status.md
 ```
@@ -13,8 +14,6 @@ Claude picks. Knowing them helps you follow what Claude is doing, and set
 ## Getting oriented
 
 ### `orient`
-
-{bdg-warning}`Arrives with the next release`
 
 What it does
 : Gives Claude a short guide to the connector: the two ways to run something, the start, check and
@@ -26,17 +25,17 @@ Ask
 ### `whoami`
 
 What it does
-: Checks that the connector can reach compose-api. Reports whether you're using it anonymously or with
-  an account, and compose-api's version.
+: Checks that the connector can reach compose-api. Reports which account you're signed in as, and
+  compose-api's version.
 
 Ask
 : *"Is the viva-mcp connector working?"*
 
 Good to know
-: `hosted: true` means the shared hosted connector; `token_source: anonymous` means no account, which
-  is normal today. A `health_error` entry means compose-api didn't answer.
+: `hosted: true` means the shared hosted connector; `token_source: sign-in` means you're signed in,
+  with your account under `principal`. A `health_error` entry means compose-api didn't answer.
 
-## Published models (no account needed)
+## Published models
 
 ### `search_biomodels`
 
@@ -58,7 +57,7 @@ What it does
 
 You can give
 : The model id (from `search_biomodels`); which simulators: COPASI, Tellurium, VCell (all three if you
-  don't say).
+  don't say); whether the runs are public (private if you don't say).
 
 You get
 : One simulation id per run, the quantities that will be reported, and any warnings.
@@ -67,7 +66,7 @@ Ask
 : *"Run BIOMD0000000012 with COPASI and Tellurium."*
 
 Good to know
-: Runs are public. The comparison's verdict can't be read back through the connector yet
+: The comparison's verdict can't be read back through the connector yet
   ([details](../guides/run-a-published-model.md#about-the-comparison)).
 
 ### `search_biosimulations`
@@ -90,7 +89,8 @@ What it does
   authors published.
 
 You can give
-: The project id (from `search_biosimulations`); which simulators (all three if you don't say).
+: The project id (from `search_biosimulations`); which simulators (all three if you don't say);
+  whether the runs are public (private if you don't say).
 
 You get
 : One simulation id per run, the quantities that will be reported, and any warnings.
@@ -137,29 +137,25 @@ Ask
 ### `list_simulations`
 
 What it does
-: Recent runs on the service, newest first; can filter by status. Without an account it lists
-  everyone's public runs.
+: Recent runs you can see, newest first: yours and everyone's public runs. Can filter by status, or
+  list only yours.
 
 You can give
-: How many; a status. Only your own runs: needs an account {bdg-secondary}`Planned`.
+: How many; a status; only your own runs.
 
 Ask
 : *"List the 10 most recent failed runs."*
 
 ### `cancel_simulation`
 
-{bdg-warning}`Needs an account`
-
 What it does
 : Asks the service to stop a run that's waiting or running.
 
 Good to know
-: Needs a compose-api account, which you can't connect from Claude yet. Without one it fails with a
-  [message about signing in](../troubleshooting.md#a-message-about-signing-in-again).
+: Your own runs, and runs started without an account. Someone else's run is refused
+  ([Troubleshooting](../troubleshooting.md#refused-the-run-isnt-yours)).
 
 ### `change_simulation_visibility`
-
-{bdg-warning}`Needs an account`
 
 What it does
 : Makes one of your runs **public**, so anyone can read it and its results come with a download
@@ -172,8 +168,8 @@ Ask
 : *"Make run 14377 public so I can share it."*
 
 Good to know
-: Only the account that started a run can change it, and a run started without an account is
-  always public. Runs started together by one comparison (one published model run with several
+: Only the account that started a run (or an administrator) can change it, and a run started
+  without an account is always public. Runs started together by one comparison (one published model run with several
   simulators) change together. Making a run public lets anyone read it, so the connector tells Claude to ask you first.
 
 ## Results
@@ -195,8 +191,6 @@ Good to know
   Claude reads their numbers with `read_results_table` instead.
 
 ### `read_results_table`
-
-{bdg-warning}`Arrives with the next release`
 
 What it does
 : The numbers in one table of a finished run's results, reduced to fit in a single answer, so that
@@ -264,17 +258,18 @@ Good to know
 
 ### `run_simulation`
 
-**Starts runs**. {bdg-warning}`Needs an account`
+**Starts runs**.
 
 What it does
 : Runs your own process-bigraph composite, given as the file's text.
 
 You can give
 : The composite (at most {{ document }}); optionally how long to simulate, a description, and a
-  prebuilt simulator environment by name (otherwise the service works out the environment).
+  prebuilt simulator environment by name (otherwise the service works out the environment); whether
+  the run is public (private if you don't say).
 
 Good to know
-: Without an account it refuses and suggests a published model instead
+: The run is private unless you ask for it to be public
   ([Your own model](../guides/your-own-model.md)).
 
 ### `catalog`
