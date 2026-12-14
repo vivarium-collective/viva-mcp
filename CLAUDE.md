@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 uv run --extra dev pytest -q                                   # full suite (offline; what CI runs on 3.11 + 3.12)
 uv run --extra dev pytest -q tests/test_server.py::test_catalog_tool   # single test
-uv run --only-group docs sphinx-build -W --keep-going -b html docs docs/_build/html   # user guide (what CI's docs job runs)
+uv run --only-group docs sphinx-build -E -W --keep-going -b html docs docs/_build/html   # user guide (CI builds fresh; -E re-reads every page so a broken #anchor in an unchanged page still warns)
 uv run viva-mcp                                                # stdio (default MCP transport)
 VIVA_MCP_AUTH=none uv run viva-mcp --transport http --port 8000   # streamable-HTTP at 127.0.0.1:8000/mcp (no sign-in)
 docker build -t viva-mcp . && docker run -p 127.0.0.1:8000:8000 -e VIVA_MCP_AUTH=none viva-mcp   # hosted container (HTTP; refuses to start without VIVA_MCP_AUTH)
