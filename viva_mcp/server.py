@@ -33,7 +33,7 @@ import zipfile
 from array import array
 from collections import OrderedDict
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 from anyio import to_thread
@@ -133,7 +133,9 @@ Runs are detached: a run_* call returns a simulation id; poll simulation_status(
 then fetch_results(id). To read, chart or summarize a results table's numbers, use \
 read_results_table(id): it returns the table reduced to fit (constant columns set aside, rows evenly \
 thinned) plus each column's range, computed on every row. Inspect a run with simulation_detail / simulation_events / simulation_trace, \
-and its advertised data files with list_datasets / fetch_dataset. whoami confirms the connector can \
+and its advertised data files with list_datasets / fetch_dataset. A signed-in caller's runs are \
+private unless a run_* call passes visibility="public" (or change_simulation_visibility makes one \
+public later); only a public run's results get a download_url. whoami confirms the connector can \
 reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
 
 mcp = FastMCP("viva-mcp", instructions=INSTRUCTIONS)
@@ -410,6 +412,28 @@ def _id_of(obj: Any) -> int | None:
     return None
 
 
+#: What a run's visibility may be set to; ``None`` (the default) leaves it to compose-api: private for a
+#: signed-in submitter, public for an anonymous one (which cannot ask for private).
+Visibility = Literal["private", "public"]
+
+
+def _is_public(s: ComposeSession, simulation_id: int) -> bool:
+    """Whether ``simulation_id`` is public. A link opened in a browser carries no sign-in, so compose-api
+    answers a private run's with 404; only a public run gets one. Not a guarantee the link opens: a public
+    run in a private repository's environment is still limited to holders of its role, and compose-api's
+    run detail doesn't say which runs those are."""
+    return getattr(s.simulation(simulation_id), "visibility", None) == "public"
+
+
+def _private_note(simulation_id: int, read_here: str) -> str:
+    """Why a private run's answer has no ``download_url``, and what works instead (``read_here``)."""
+    return (
+        f"run {simulation_id} is private, so there is no download link (a browser link carries no sign-in). "
+        f"Read it here instead: {read_here}. Making the run public gives a link, but anyone could then read "
+        f"it: ask the user first, then change_simulation_visibility({simulation_id}, \"public\")."
+    )
+
+
 def _first_line(doc: str | None) -> str:
     """A tool's one-line purpose: the first non-blank line of its docstring (which is also the
     first line of the description MCP clients see)."""
@@ -493,6 +517,7 @@ def run_simulation(
     description: str | None = None,
     wait: bool = False,
     timeout: float = 600.0,
+    visibility: Visibility | None = None,
 ) -> dict:
     """Submit a process-bigraph composite document to compose-api for simulation.
 
@@ -504,6 +529,8 @@ def run_simulation(
     The run is **detached** by default: the tool returns a simulation id; poll with
     ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
     ``timeout`` seconds) and returns the terminal status in one call; a hosted server refuses it.
+
+    A signed-in caller's run is private (only they can read it) unless ``visibility="public"``.
     """
     if (document is None) == (document_path is None):
         raise ToolError("pass exactly one of `document` (the composite's JSON text) or `document_path`")
@@ -543,7 +570,12 @@ def run_simulation(
                 raise FileNotFoundError(f"document not found: {doc}")
         with _session() as s:
             experiment = s.submit(
-                doc, simulator=simulator, interval=interval, description=description, tags=(RUN_TAG,)
+                doc,
+                simulator=simulator,
+                interval=interval,
+                description=description,
+                tags=(RUN_TAG,),
+                visibility=visibility,
             )
             _report_runs(1)
             if wait:
@@ -577,22 +609,26 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
     On a hosted server: lists every file in the results archive and returns text inline, smallest
     first, up to a size budget; call again with ``files`` (names from that list) to read particular
     files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
-    ``read_results_table``. ``download_url`` is the whole archive. ``dest_dir`` is not accepted
-    there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
+    ``read_results_table``. ``download_url`` is the whole archive, given only for a public run (a
+    private one gets ``download_note`` instead). ``dest_dir`` is not accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
     its path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
         with _session() as s:
+            public = _is_public(s, simulation_id)  # first: cheap, and fails fast for a run the caller can't read
             blob = s.results(simulation_id)
         listed = _inline_files(blob, files)
-        out = {
-            "simulation_id": simulation_id,
-            "bytes": len(blob),
-            "files": listed,
-            "download_url": f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}",
-        }
+        out: dict[str, Any] = {"simulation_id": simulation_id, "bytes": len(blob), "files": listed}
+        if public:
+            out["download_url"] = f"{_public_url()}/results/simulation/results/file?simulation_id={simulation_id}"
+        else:
+            out["download_note"] = _private_note(
+                simulation_id,
+                "fetch_results(simulation_id, files=[...]) for a file's text, "
+                "read_results_table(simulation_id) for a table's numbers",
+            )
         if any(f.get("truncated") and f["name"].lower().endswith(".csv") for f in listed):
             out["hint"] = "read_results_table(simulation_id, file=...) returns a truncated table's numbers"
         return out
@@ -753,7 +789,7 @@ def read_results_table(
         if info.file_size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
             raise ToolError(
                 f"{info.filename!r} is too large for this server to read ({info.file_size} bytes); "
-                "use the download link from fetch_results"
+                "fetch_results gives its download link when the run is public"
             )
 
         # Pass 1: the header, and each column's running summary over every well-formed row.
@@ -864,6 +900,25 @@ def cancel_simulation(simulation_id: int) -> dict:
         return {"simulation_id": simulation_id, "result": _jsonable(s.cancel_simulation(simulation_id))}
 
 
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": True})
+def change_simulation_visibility(simulation_id: int, visibility: Visibility) -> dict:
+    """Make one of your runs ``public`` (anyone may read it; its results get download links) or ``private``.
+
+    Ask the user before making a run public. Needs sign-in, and only the run's owner may change it; a
+    run without an owner (submitted anonymously) stays public. Runs compared together (one
+    ``run_biomodel`` / ``run_biosimulations_project`` call) change together: ``simulation_ids`` lists
+    every run changed.
+    """
+    if not _has_identity():
+        raise ToolError(
+            "changing a run's visibility needs a compose-api account, and only the run's owner may change it; "
+            "a run submitted without one is always public"
+        )
+    with _session() as s:
+        changed = s.change_simulation_visibility(simulation_id, visibility)
+    return {"simulation_id": simulation_id, **_jsonable(changed)}
+
+
 # ---- P2: run observability, datasets, registry / core ----
 
 
@@ -931,21 +986,32 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     """One dataset (a file a run advertised); ``dataset_id`` comes from ``list_datasets``.
 
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
-    ``download_url``; for the numbers of a run's results table that is too large, use
+    ``download_url`` when its run is public (``download_note`` when private); for the numbers of a run's results table that is too large, use
     ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
     (a temp dir by default) and returns the path and size.
     """
     if _hosted():
         if dest_dir is not None:
             raise ToolError("this is a hosted server: it cannot write to your machine. Omit `dest_dir`.")
-        download_url = f"{_public_url()}/datasets/{dataset_id}/content"
         with _session() as s:
-            size = getattr(s.dataset(dataset_id), "size_bytes", None)
+            meta = s.dataset(dataset_id)
+            link: dict[str, Any] = (
+                {"download_url": f"{_public_url()}/datasets/{dataset_id}/content"}
+                if _is_public(s, meta.simulation_id)
+                else {
+                    "download_note": _private_note(
+                        meta.simulation_id,
+                        "this tool returns a dataset's text when it fits; for a results table's numbers, "
+                        "read_results_table(simulation_id)",
+                    )
+                }
+            )
+            size = getattr(meta, "size_bytes", None)
             if isinstance(size, int) and size > _int_env("VIVA_MCP_FETCH_MAX_BYTES", 64 * 1024 * 1024):
                 # Too large to hold in this server's memory: the caller downloads it directly.
-                return {"dataset_id": dataset_id, "bytes": size, "truncated": True, "download_url": download_url}
+                return {"dataset_id": dataset_id, "bytes": size, "truncated": True, **link}
             blob = s.dataset_content(dataset_id)
-        out: dict[str, Any] = {"dataset_id": dataset_id, "bytes": len(blob), "download_url": download_url}
+        out: dict[str, Any] = {"dataset_id": dataset_id, "bytes": len(blob), **link}
         if len(blob) <= _int_env("VIVA_MCP_INLINE_MAX_BYTES", 64 * 1024):
             try:
                 out["content"] = blob.decode("utf-8")
@@ -1009,16 +1075,21 @@ def search_biosimulations(query: str = "", limit: int = 20) -> dict:
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
-def run_biosimulations_project(project_id: str, solvers: list[str] | None = None) -> dict:
+def run_biosimulations_project(
+    project_id: str, solvers: list[str] | None = None, visibility: Visibility | None = None
+) -> dict:
     """Re-run a public BioSimulations project on compose-api and compare it with the published results.
 
     ``project_id`` comes from ``search_biosimulations``. ``solvers`` optionally picks SED-ML solvers
     (e.g. ``["copasi", "tellurium"]``); by default the service chooses. Each solver run gets its own
     simulation id (``simulation_ids``): poll them with ``simulation_status``, then ``fetch_results``.
-    Works without an account; anonymous runs are public.
+    Works without an account; anonymous runs are public, a signed-in caller's private unless
+    ``visibility="public"``.
     """
     with _session() as s:
-        result = s.run_biosimulations_project(project_id, solvers=solvers or (), tags=(RUN_TAG,))
+        result = s.run_biosimulations_project(
+            project_id, solvers=solvers or (), tags=(RUN_TAG,), visibility=visibility
+        )
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"project_id": project_id, "simulation_ids": ids, "result": _jsonable(result)}
@@ -1035,16 +1106,16 @@ def search_biomodels(query: str, limit: int = 20, curated: bool = True) -> dict:
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
-def run_biomodel(model_id: str, solvers: list[str] | None = None) -> dict:
+def run_biomodel(model_id: str, solvers: list[str] | None = None, visibility: Visibility | None = None) -> dict:
     """Run a BioModels model on compose-api with one or more SED-ML solvers and compare their results.
 
     ``model_id`` comes from ``search_biomodels``. ``solvers`` optionally picks solvers (e.g.
     ``["copasi", "tellurium"]``). Each solver run gets its own simulation id (``simulation_ids``): poll
     them with ``simulation_status``, then ``fetch_results``. Works without an account; anonymous runs
-    are public.
+    are public, a signed-in caller's private unless ``visibility="public"``.
     """
     with _session() as s:
-        result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,))
+        result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,), visibility=visibility)
     ids = _member_ids(result)
     _report_runs(len(ids))
     return {"model_id": model_id, "simulation_ids": ids, "result": _jsonable(result)}
@@ -1124,6 +1195,7 @@ _TOOLS = (
     read_results_table,
     list_simulations,
     cancel_simulation,
+    change_simulation_visibility,
     simulation_detail,
     simulation_events,
     simulation_trace,

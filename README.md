@@ -16,10 +16,11 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `list_processes` | Registered process-bigraph processes | `processes` |
 | `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
-| `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline with a download link (hosted) | `download` / `results` |
+| `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline (hosted), with a download link when the run is public | `download` / `results` |
 | `read_results_table` | One results CSV's numbers, reduced to fit one answer (constant columns set aside, rows evenly thinned) with each column's range from every row: for plotting and summarizing | `results` |
 | `list_simulations` | Recent runs (filter by status / only yours) | `simulations` |
 | `cancel_simulation` | Cancel a running simulation | `cancel_simulation` |
+| `change_simulation_visibility` | Make one of your runs `public` or `private` (signed in; its owner only) | `change_simulation_visibility` |
 
 Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)` (and `read_results_table(id)` for a table's numbers). Call `orient` for this flow and the full tool map.
 
@@ -46,7 +47,7 @@ including the viva workspaces registered on compose-api.
 | `simulation_events` | A page of a run's events (filter by level/name; paged) | `events` |
 | `simulation_trace` | A run's execution trace as a tree of spans | `trace` |
 | `list_datasets` | Data files a run (or the caller) advertised | `datasets` |
-| `fetch_dataset` | One dataset file: written locally (stdio), or returned inline with a download link (hosted) | `download_dataset` / `dataset_content` |
+| `fetch_dataset` | One dataset file: written locally (stdio), or returned inline (hosted), with a download link when its run is public | `download_dataset` / `dataset_content` |
 | `catalog` | The registry — entries, curation level, providing environments | `catalog` |
 | `list_environments` | The environments documents run in | `environments` |
 | `list_steps` | Registered process-bigraph Steps (the `/core` steps) | `steps` |
@@ -116,7 +117,8 @@ claude mcp add viva-mcp -- viva-mcp
 - Try: *"Run BioModels BIOMD0000000012 and plot the three proteins."*
 
 Every tool carries MCP annotations: discovery and status tools are `readOnlyHint`,
-`run_*` create runs (public when anonymous), and `cancel_simulation` is destructive.
+`run_*` create runs (public when anonymous; a signed-in caller's are private unless
+`visibility="public"`), and `cancel_simulation` and `change_simulation_visibility` are destructive.
 
 ### Using viva in a Claude cloud session
 
@@ -154,8 +156,8 @@ Served over HTTP the server is **hosted** (`VIVA_MCP_HOSTED`, on by default for 
 transports). A hosted server shares no filesystem with its callers, so:
 
 - `run_simulation` takes the composite's text (`document`); `document_path` and `wait=True`
-  are refused, and `fetch_results` / `fetch_dataset` return content inline plus a download
-  link instead of writing files.
+  are refused, and `fetch_results` / `fetch_dataset` return content inline instead of writing
+  files, plus a download link when the run is public (a browser link carries no sign-in).
 - **Anonymous callers** (`VIVA_MCP_AUTH=none` only) can browse and run curated public models;
   uploading your own composite needs a compose-api account (a bearer token).
 - Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
@@ -187,7 +189,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 23 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 24 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
@@ -197,7 +199,10 @@ logs from recording the addresses of compose-api requests (which carry search wo
 adds `read_results_table`, so a results table too large to pass whole still reaches the chat,
 and adds the `visualize_run` MCP Apps prototype and tool annotations.
 0.4.0 adds sign-in with compose-api accounts, limited to the `viva-mcp-user` role, served at
-`https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)).
+`https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)). A signed-in
+caller's runs are private unless a `run_*` call passes `visibility="public"`
+(`change_simulation_visibility` changes it later), and only a public run's results get a
+download link.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an

@@ -112,10 +112,11 @@ off for stdio). Its callers are remote, so:
 - **No server filesystem on a caller's behalf.** `run_simulation` takes the composite's JSON
   text (`document`, at most `VIVA_MCP_MAX_DOCUMENT_BYTES`); `document_path` and `wait=True`
   are refused. `fetch_results` / `fetch_dataset` return content inline (text up to
-  `VIVA_MCP_INLINE_MAX_BYTES`, larger or binary files by name and size) plus a download link,
-  and never write files. At most `VIVA_MCP_FETCH_CONCURRENCY` downloads are held in memory at
+  `VIVA_MCP_INLINE_MAX_BYTES`, larger or binary files by name and size) plus, for a public run,
+  a download link (a private run's link would answer 404: a browser carries no sign-in), and
+  never write files. At most `VIVA_MCP_FETCH_CONCURRENCY` downloads are held in memory at
   once; a dataset advertised larger than `VIVA_MCP_FETCH_MAX_BYTES` is not downloaded at all
-  (the caller gets its size and link). compose-api advertises no size for a results archive,
+  (the caller gets its size, and its link if the run is public). compose-api advertises no size for a results archive,
   nor always for a dataset, so those are bounded by the concurrency cap and the pod's memory
   limit only. A download waits for its slot in the event loop, not in a worker thread, so a
   queue of downloads never holds up other tools.
@@ -206,7 +207,9 @@ by the release workflow from 0.2.0 on), or build from a checked-out tag. Current
 (0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
 fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
-with a compose-api account and the `viva-mcp-user` role, and `VIVA_MCP_AUTH` required over HTTP).
+with a compose-api account and the `viva-mcp-user` role, `VIVA_MCP_AUTH` required over HTTP,
+run visibility (`visibility=`, `change_simulation_visibility`), and download links for public
+runs only).
 
 ## Listing it
 

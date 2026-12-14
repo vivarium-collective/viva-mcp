@@ -132,6 +132,7 @@ async def test_all_expected_tools_registered():
         "read_results_table",
         "list_simulations",
         "cancel_simulation",
+        "change_simulation_visibility",
         # P2
         "simulation_detail",
         "simulation_events",
