@@ -202,7 +202,8 @@ and adds the `visualize_run` MCP Apps prototype and tool annotations.
 `https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)). A signed-in
 caller's runs are private unless a `run_*` call passes `visibility="public"`
 (`change_simulation_visibility` changes it later), and only a public run's results get a
-download link.
+download link. The access log keeps each request's path, not its query string, where the
+sign-in callback carries its authorization code.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an

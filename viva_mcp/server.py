@@ -120,12 +120,12 @@ simulation_status, fetch_results, list_simulations).
 
 Two ways to run, smallest first:
 
-1. A curated public model (no account needed): search_biosimulations / search_biomodels to find \
-one -> run_biosimulations_project(project_id) / run_biomodel(model_id), each returning one \
-simulation id per solver. Anonymous runs are public.
+1. A curated public model: search_biosimulations / search_biomodels to find one -> \
+run_biosimulations_project(project_id) / run_biomodel(model_id), each returning one simulation id \
+per solver. Needs no account unless this server signs callers in.
 
-2. Your own composite (needs a compose-api account — connect with your COMPOSE_API_TOKEN): \
-run_simulation(document=<the composite's `.pbg` JSON text>). catalog / list_environments / \
+2. Your own composite (needs a compose-api account: the caller's sign-in, or COMPOSE_API_TOKEN where \
+this server runs locally): run_simulation(document=<the composite's `.pbg` JSON text>). catalog / list_environments / \
 list_steps / list_processes / list_simulators show which process and step classes a document may \
 use.
 
@@ -133,9 +133,10 @@ Runs are detached: a run_* call returns a simulation id; poll simulation_status(
 then fetch_results(id). To read, chart or summarize a results table's numbers, use \
 read_results_table(id): it returns the table reduced to fit (constant columns set aside, rows evenly \
 thinned) plus each column's range, computed on every row. Inspect a run with simulation_detail / simulation_events / simulation_trace, \
-and its advertised data files with list_datasets / fetch_dataset. A signed-in caller's runs are \
-private unless a run_* call passes visibility="public" (or change_simulation_visibility makes one \
-public later); only a public run's results get a download_url. whoami confirms the connector can \
+and its advertised data files with list_datasets / fetch_dataset. Runs without an account are public; \
+a caller's own runs are private unless a run_* call passes visibility="public" (or, after asking the \
+user, change_simulation_visibility makes one public); only a public run's results get a download_url. \
+whoami confirms the connector can \
 reach compose-api and whether a token is in effect. Lost? call `orient` for this playbook."""
 
 mcp = FastMCP("viva-mcp", instructions=INSTRUCTIONS)
@@ -1083,8 +1084,8 @@ def run_biosimulations_project(
     ``project_id`` comes from ``search_biosimulations``. ``solvers`` optionally picks SED-ML solvers
     (e.g. ``["copasi", "tellurium"]``); by default the service chooses. Each solver run gets its own
     simulation id (``simulation_ids``): poll them with ``simulation_status``, then ``fetch_results``.
-    Works without an account; anonymous runs are public, a signed-in caller's private unless
-    ``visibility="public"``.
+    Needs no account unless this server signs callers in. Runs without an account are public; a
+    caller's own runs are private unless ``visibility="public"``.
     """
     with _session() as s:
         result = s.run_biosimulations_project(
@@ -1111,8 +1112,9 @@ def run_biomodel(model_id: str, solvers: list[str] | None = None, visibility: Vi
 
     ``model_id`` comes from ``search_biomodels``. ``solvers`` optionally picks solvers (e.g.
     ``["copasi", "tellurium"]``). Each solver run gets its own simulation id (``simulation_ids``): poll
-    them with ``simulation_status``, then ``fetch_results``. Works without an account; anonymous runs
-    are public, a signed-in caller's private unless ``visibility="public"``.
+    them with ``simulation_status``, then ``fetch_results``. Needs no account unless this server signs
+    callers in. Runs without an account are public; a caller's own runs are private unless
+    ``visibility="public"``.
     """
     with _session() as s:
         result = s.run_biomodel(model_id, solvers=solvers or (), tags=(RUN_TAG,), visibility=visibility)
@@ -1544,6 +1546,21 @@ def _auth0_from_env() -> Any:
     )
 
 
+class _PathOnly(logging.Filter):
+    """Keeps an access log line's path and drops its query string.
+
+    uvicorn logs every request as ``client - "METHOD path?query HTTP/v" status``. When callers sign in,
+    the browser brings Auth0's answer to ``/auth/callback`` in the query string (an authorization code
+    and the state), and the consent pages carry the OAuth request; none of that belongs in a log.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            record.args = (args[0], args[1], args[2].split("?", 1)[0], args[3], args[4])
+        return True
+
+
 def _configure_hosted_logging() -> None:
     """INFO logging for this server's own records (tool calls, refusals), without request addresses.
 
@@ -1552,11 +1569,15 @@ def _configure_hosted_logging() -> None:
     in the path. A public server keeps those out of its logs, so httpx logs warnings only (httpcore
     logs only at DEBUG; it is set too, in case that changes). A failed tool call is still logged by
     FastMCP with compose-api-client's error, which names the route that failed, so it can carry an id,
-    never a query string: that is what an operator needs to diagnose the failure.
+    never a query string: that is what an operator needs to diagnose the failure. uvicorn's access log
+    keeps each request's path but not its query string (``_PathOnly``).
     """
     logging.basicConfig(level=logging.INFO)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _PathOnly) for f in access.filters):
+        access.addFilter(_PathOnly())
 
 
 def main() -> None:
