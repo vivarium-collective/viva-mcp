@@ -8,6 +8,7 @@ under test are about this server, not the remote service.
 from __future__ import annotations
 
 import io
+import logging
 import json
 import zipfile
 from pathlib import Path
@@ -791,6 +792,46 @@ def test_main_stdio_installs_no_policy(monkeypatch):
 
 
 # ---- logging: what a caller asked for stays out of the hosted server's logs ----
+
+
+async def test_access_log_keeps_paths_but_not_query_strings(monkeypatch):
+    """Falsifies: uvicorn's access log records the sign-in callback's authorization code and state.
+
+    Starts a real uvicorn server the way production does (FastMCP passes uvicorn its default logging
+    config, applied when the server's Config is built, after ``_configure_hosted_logging``) and sends
+    it the request Auth0's redirect makes."""
+    import socket
+
+    import uvicorn
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    access = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(access, "filters", [])
+    server._configure_hosted_logging()
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    config = uvicorn.Config(server.mcp.http_app(path="/mcp"), log_level="info", lifespan="off")
+    records: list[logging.LogRecord] = []
+    capture = logging.Handler()
+    capture.emit = records.append
+    access.addHandler(capture)  # after Config applied uvicorn's own logging config, as in production
+    uvicorn_server = uvicorn.Server(config)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(uvicorn_server.serve, [sock])
+        while not uvicorn_server.started:
+            await anyio.sleep(0.01)
+        port = sock.getsockname()[1]
+        async with httpx.AsyncClient() as client:
+            await client.get(f"http://127.0.0.1:{port}/auth/callback?code=SECRET-CODE&state=SECRET-STATE")
+        uvicorn_server.should_exit = True
+    access.removeHandler(capture)
+
+    lines = [record.getMessage() for record in records]
+    assert any("/auth/callback" in line for line in lines), lines  # the request was logged
+    assert not any("SECRET" in line for line in lines), lines
 
 
 def test_hosted_logging_keeps_request_addresses_out(monkeypatch):

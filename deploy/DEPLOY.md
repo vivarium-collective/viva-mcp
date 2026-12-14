@@ -208,8 +208,8 @@ by the release workflow from 0.2.0 on), or build from a checked-out tag. Current
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
 fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
 with a compose-api account and the `viva-mcp-user` role, `VIVA_MCP_AUTH` required over HTTP,
-run visibility (`visibility=`, `change_simulation_visibility`), and download links for public
-runs only).
+run visibility (`visibility=`, `change_simulation_visibility`), download links for public
+runs only, and an access log without query strings, where sign-in callbacks carry their code).
 
 ## Listing it
 
