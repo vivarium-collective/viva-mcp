@@ -320,6 +320,52 @@ async def test_a_session_outlives_its_auth0_token(signed_in_server):
     assert _Compose.tokens[-1] != _Compose.tokens[0] and _Compose.tokens[-1] == auth0.issued[-1]
 
 
+@pytest.mark.parametrize(("redirect_uri", "allowed"), [
+    ("https://claude.ai/api/mcp/auth_callback", True),  # Claude's connector
+    ("http://localhost:33418/callback", True),  # Claude Code and other desktop clients
+    ("http://127.0.0.1:33418/callback", True),
+    ("https://attacker.example/callback", False),
+    ("https://claude.ai.attacker.example/api/mcp/auth_callback", False),
+    ("https://claude.ai/api/mcp/other", False),
+])
+async def test_only_claude_and_loopback_may_receive_a_sign_in(signed_in_server, redirect_uri, allowed):
+    """Falsifies: another web client registers a redirect URI and has viva-mcp send a person's sign-in to it."""
+    _, url, _ = await signed_in_server([server.DEFAULT_REQUIRED_ROLE])
+    registration = {"redirect_uris": [redirect_uri], "client_name": "t", "token_endpoint_auth_method": "none",
+                    "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]}
+    async with httpx.AsyncClient() as http:
+        answer = await http.post(url.removesuffix("/mcp") + "/register", json=registration)
+    assert (answer.status_code == 201) is allowed, answer.text
+    if not allowed:
+        assert answer.json()["error"] == "invalid_redirect_uri"
+
+
+@pytest.mark.parametrize(("redirect_uri", "allowed"), [
+    ("https://claude.ai/api/mcp/auth_callback", True),
+    ("http://localhost:33418/callback", True),
+    ("https://attacker.example/callback", False),
+    ("https://claude.ai/api/mcp/auth_callback/", False),
+    ("https://claude.ai/api/mcp/auth_callback?next=https://attacker.example", False),
+    ("http://claude.ai/api/mcp/auth_callback", False),
+])
+async def test_the_auth0_client_id_cannot_send_a_sign_in_elsewhere(signed_in_server, redirect_uri, allowed):
+    """Falsifies: a client that skips registration and sends viva-mcp's (public) Auth0 client_id has a
+    person's sign-in sent to a redirect URI outside Claude's callback and loopback.
+
+    FastMCP builds such a client on the spot and accepts redirect URIs it never registered, so the
+    allowed patterns are the only check (besides the consent page) on where the code goes."""
+    _, url, _ = await signed_in_server([server.DEFAULT_REQUIRED_ROLE])
+    query = {"client_id": CLIENT_ID, "redirect_uri": redirect_uri, "response_type": "code", "state": "s",
+             "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "code_challenge_method": "S256"}
+    async with httpx.AsyncClient() as http:
+        answer = await http.get(url.removesuffix("/mcp") + "/authorize", params=query)
+    location = answer.headers.get("location", "")
+    if allowed:
+        assert answer.is_redirect and not location.startswith(redirect_uri), (answer.status_code, location)
+    else:
+        assert answer.status_code == 400 and not location, (answer.status_code, location, answer.text)
+
+
 async def test_no_token_and_foreign_tokens_get_401(signed_in_server):
     """Falsifies: anonymous callers, forged tokens, or Auth0's own token sent directly can reach the tools."""
     auth0, url, _ = await signed_in_server([server.DEFAULT_REQUIRED_ROLE])
@@ -413,6 +459,9 @@ def test_sign_in_is_configured_from_the_environment(monkeypatch, role):
         "jwt_signing_key": "a-signing-key-for-tests",
         "required_scopes": ["openid", "offline_access"],  # a refresh token, so sessions outlive one token
         "forward_resource": False,  # Auth0 must take the audience from `audience`, compose-api's API
+        "allowed_client_redirect_uris": [
+            "https://claude.ai/api/mcp/auth_callback", "http://localhost:*", "http://127.0.0.1:*",
+        ],
     }]
     assert isinstance(server.mcp.auth, Recorded)
     kinds = [type(m) for m in server.mcp.middleware]

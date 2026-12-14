@@ -42,6 +42,7 @@ from fastmcp.apps import AppConfig, ResourceCSP
 from pydantic import Field
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import require_roles
+from fastmcp.server.auth.redirect_validation import DEFAULT_LOCALHOST_PATTERNS
 from fastmcp.server.middleware import AuthMiddleware, Middleware
 from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingMiddleware
 from fastmcp.server.middleware.rate_limiting import (
@@ -88,8 +89,17 @@ AUTH0_SETTINGS = (
 #: outlives one access token (without it the proxy can only send the person to sign in again). The
 #: ``resource`` parameter is not forwarded: Auth0 picks the token's audience from ``audience``, and with
 #: its resource-parameter profile on it would take this server's URL as the audience instead, a token
-#: compose-api refuses.
-AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {"required_scopes": ["openid", "offline_access"], "forward_resource": False}
+#: compose-api refuses. Only Claude's connector callback and loopback addresses may receive a sign-in;
+#: any other redirect URI is refused at registration and again at sign-in, for every client (registered,
+#: CIMD, or one sending the Auth0 client_id, which FastMCP accepts without registering).
+#: Per https://claude.com/docs/connectors/building/authentication, the hosted Claude apps (web, Desktop,
+#: mobile, Cowork) use exactly CLAUDE_REDIRECT_URI, and Claude Code a loopback redirect on any port.
+CLAUDE_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+AUTH0_PROVIDER_OPTIONS: dict[str, Any] = {
+    "required_scopes": ["openid", "offline_access"],
+    "forward_resource": False,
+    "allowed_client_redirect_uris": [CLAUDE_REDIRECT_URI, *DEFAULT_LOCALHOST_PATTERNS],
+}
 
 #: Tools that start computation on compose-api: gated by the kill switch and the global run budget.
 COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_biomodel"})

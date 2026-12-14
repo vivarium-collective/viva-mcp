@@ -50,8 +50,6 @@ spec:
             - {name: FASTMCP_HOME, value: /data}
             # Hosted policy (deploy/DEPLOY.md). VIVA_MCP_COMPUTE=off stops all runs.
             - {name: VIVA_MCP_COMPUTE, value: "on"}
-            - {name: VIVA_MCP_ANON_RPS, value: "20"}
-            - {name: VIVA_MCP_ANON_BURST, value: "100"}
             - {name: VIVA_MCP_RATE_RPS, value: "5"}
             - {name: VIVA_MCP_RATE_BURST, value: "30"}
             - {name: VIVA_MCP_RUNS_PER_HOUR, value: "60"}

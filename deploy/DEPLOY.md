@@ -149,7 +149,7 @@ off for stdio). Its callers are remote, so:
 |---|---|---|
 | `VIVA_MCP_HOSTED` | on for HTTP, off for stdio | The hosted rules above. |
 | `VIVA_MCP_COMPUTE` | `on` | `off` refuses every run tool. |
-| `VIVA_MCP_ANON_RPS` / `VIVA_MCP_ANON_BURST` | `20` / `100` | Requests per second, and burst, shared by all anonymous callers (and tokens compose-api has not accepted). |
+| `VIVA_MCP_ANON_RPS` / `VIVA_MCP_ANON_BURST` | `20` / `100` | Requests per second, and burst, shared by all anonymous callers (and tokens compose-api has not accepted). Unused with sign-in, where every caller has a verified token naming its user (`sub`). |
 | `VIVA_MCP_RATE_RPS` / `VIVA_MCP_RATE_BURST` | `5` / `30` | Requests per second, and burst, per accepted token, or per signed-in user. |
 | `VIVA_MCP_RUNS_PER_HOUR` / `VIVA_MCP_RUN_BURST` | `60` / `10` | Server-wide budget of compose-api runs (not calls), and burst. |
 | `VIVA_MCP_FETCH_CONCURRENCY` | `2` | Hosted downloads held in memory at once; a call that waits 10 s for one is refused. |
