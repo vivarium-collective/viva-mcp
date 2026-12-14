@@ -209,7 +209,9 @@ addresses kept out of hosted logs, `read_results_table` (a results table's numbe
 fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
 with a compose-api account and the `viva-mcp-user` role, `VIVA_MCP_AUTH` required over HTTP,
 run visibility (`visibility=`, `change_simulation_visibility`), download links for public
-runs only, and an access log without query strings, where sign-in callbacks carry their code).
+runs only, an access log without query strings, where sign-in callbacks carry their code,
+compose-api's reason for a refusal (such as a 404 or 409) passed on to the caller, and a caller
+without an account told it needs one).
 
 ## Listing it
 
