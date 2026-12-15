@@ -106,10 +106,15 @@ workbench, and Eran and Jim agree the MCP should have it.
    component's `module`, `name`, `config_schema`, `inputs`, `outputs` and `description`: what a caller writes the
    parameters and wiring from. Its `address` is in the `local:!` form, which compose-api never accepts in a
    document (`validation.py:144`); a document writes `local:<module>.<name>`, and the tool's description says so.
-2. **`list_processes` and `list_steps` mislead.** In production they return compose-api's old `/core` lists: one
-   process and three steps, all legacy `bspil_basico`, none of them what the environments provide. The playbook
-   (`INSTRUCTIONS`) no longer points callers at them, and their descriptions now say what they are and point at
-   `environment_manifest`. Whether to remove the two tools is open; compose-api marks those routes deprecated.
+2. **`list_processes` and `list_steps` misled (done: removed, Alex 2026-12-15).** In production they returned
+   compose-api's old `/core` lists: one process and three steps, all legacy `bspil_basico`, and none of the four
+   is in any of the 14 environments' manifests, so a composite written from them is refused. compose-api marks
+   both routes deprecated (`compute.py`, since 814c2975, 2026-10-12, which added the catalog). compose-api's
+   contract test lists both tools (`tests/viva_mcp/test_catalog.py`); it pins `viva-mcp<0.4`, so the two entries
+   come out in the PR that moves that pin. `list_simulators` stays for now (its name is shared with the
+   workbench's `vwb mcp`), with a description that says what it is: its route is deprecated too, and it returns
+   225 container recipes known only by hash, none of them a name `run_simulation`'s `simulator` accepts (that is
+   a prebuilt environment's name, from `list_environments`).
 3. **Entries no environment holds.** In production 42 of the 65 registry entries (`catalog`) are in no
    environment (2026-12-15: viva-amici, viva-chaste, viva-readdy, viva-openmm, viva-compucell3d, spatio-flux,
    …). Before this change a signed-in caller's run had a mash-up made for them; now a hosted run that uses one is

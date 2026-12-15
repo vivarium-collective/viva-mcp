@@ -45,10 +45,8 @@ Claude uses `environment_manifest`. For each process and step class the environm
 description, the settings it takes (its configuration) and what it reads and writes (its ports). That is
 what Claude writes your composite from.
 
-`list_processes` and `list_steps` show compose-api's older list of classes, which isn't what the
-environments provide. `list_simulators` lists every prebuilt simulator setup in full,
-including how each was built. The answer is several hundred KB, too much for a chat, so ask Claude to
-summarise it or use the catalog instead.
+`list_simulators` shows compose-api's older, deprecated list of simulator versions. It runs to several
+hundred KB and gives no names a run uses: to choose where a run goes, ask for the environments instead.
 
 ## See a real composite
 

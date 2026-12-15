@@ -84,7 +84,9 @@ class _FakeSession:
     def simulators(self):
         class S:
             def to_dict(self):
-                return {"simulators": ["copasi", "tellurium"]}
+                # compose-api's real shape (/core/simulator/list): container versions, no names
+                return {"versions": [{"container_def_hash": "44b286ce", "database_id": 1, "packages": None}],
+                        "timestamp": "2026-12-15T16:00:00"}
 
         return S()
 
@@ -101,9 +103,6 @@ class _FakeSession:
     def catalog(self):
         return [{"entry": "viva_cobra.processes.fba.FBAStep", "level": "tested"}]
 
-    def steps(self):
-        return [{"name": "RAMEmitter"}]
-
 
 @pytest.fixture(autouse=True)
 def _patch_session(monkeypatch):
@@ -117,6 +116,8 @@ async def _call(name, args=None):
 
 @pytest.mark.asyncio
 async def test_all_expected_tools_registered():
+    """Falsifies: a tool is missing, or one is registered that shouldn't be (list_processes and list_steps,
+    which read compose-api's deprecated /core class lists, were removed; an exact match keeps them out)."""
     async with Client(server.mcp) as c:
         names = {t.name for t in await c.list_tools()}
     assert {
@@ -125,7 +126,6 @@ async def test_all_expected_tools_registered():
         # P1
         "whoami",
         "list_simulators",
-        "list_processes",
         "run_simulation",
         "simulation_status",
         "fetch_results",
@@ -142,7 +142,6 @@ async def test_all_expected_tools_registered():
         "catalog",
         "list_environments",
         "environment_manifest",
-        "list_steps",
         # curated public models (runnable without an account)
         "search_biosimulations",
         "run_biosimulations_project",
@@ -150,7 +149,7 @@ async def test_all_expected_tools_registered():
         "run_biomodel",
         # interactive visualization (MCP Apps)
         "visualize_run",
-    } <= names
+    } == names
 
 
 async def test_every_tool_says_whether_it_changes_anything():
@@ -201,7 +200,9 @@ def test_instructions_mention_core_flow_and_token():
 @pytest.mark.asyncio
 async def test_list_simulators_tool():
     res = await _call("list_simulators")
-    assert res.data == {"simulators": {"simulators": ["copasi", "tellurium"]}}
+    assert res.data == {"simulators": {"versions": [{"container_def_hash": "44b286ce", "database_id": 1,
+                                                     "packages": None}],
+                                       "timestamp": "2026-12-15T16:00:00"}}
 
 
 @pytest.mark.asyncio

@@ -14,8 +14,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 |---|---|---|
 | `orient` | The connector's playbook (same text as the server's MCP instructions) + every tool's one-line purpose; call first if unsure | — |
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
-| `list_simulators` | The simulators the service can run | `simulators` |
-| `list_processes` | compose-api's older `/core` process registry (not what its environments provide) | `processes` |
+| `list_simulators` | compose-api's older, deprecated list of simulator container versions (no names a run uses: `list_environments` gives those) | `simulators` |
 | `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (hosted default `registry_env`). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
 | `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline (hosted), with a download link when the run is public | `download` / `results` |
@@ -54,7 +53,6 @@ entry no environment holds (`catalog` lists those too) can't be run through a ho
 | `catalog` | The registry — entries, curation level, providing environments | `catalog` |
 | `list_environments` | The environments documents run in | `environments` |
 | `environment_manifest` | One environment's classes, each with its description, config schema and ports | `environment_manifest` |
-| `list_steps` | compose-api's older `/core` step registry (not what its environments provide) | `steps` |
 
 Before writing a document, pick an environment (`list_environments`) and read its `environment_manifest`: it lists the classes you can use there, with the config each takes and the ports to wire. In a document, write a class's address as `local:<module>.<name>`; compose-api never accepts the manifest's `local:!` form.
 
@@ -197,7 +195,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 25 tools (including `orient`, `environment_manifest`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 23 tools (including `orient`, `environment_manifest`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
