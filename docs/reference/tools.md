@@ -152,7 +152,8 @@ What it does
 : Asks the service to stop a run that's waiting or running.
 
 Good to know
-: Your own runs, and runs started without an account. Someone else's run is refused
+: Your own runs, and runs started without an account; it needs an account itself. Someone else's
+  run is refused, and a run that has already finished can't be cancelled
   ([Troubleshooting](../troubleshooting.md#refused-the-run-isnt-yours)).
 
 ### `change_simulation_visibility`

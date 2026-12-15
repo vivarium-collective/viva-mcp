@@ -144,20 +144,20 @@ into your folders. Claude normally corrects itself and tries again the right way
 
 ### "nothing was found" when asking for results
 
-A message ending like this:
+A message ending like this, with compose-api's own reason on the last line:
 
 ```text
 nothing was found at GET /results/simulation/results/file (HTTP 404)
+- Results for simulation 14377 are not available.
 ```
 
-means compose-api has no results you may read for that run. Most often the run hasn't finished: check
-its status first, and ask for results once it's `completed`
-([Check on a run](guides/check-on-a-run.md#is-it-finished)). If it has completed, check the id: a run
-that doesn't exist, or someone else's private run, answers the same way.
+means the run exists but its results aren't there yet. Most often the run hasn't finished: check its
+status, and ask for results once it's `completed`
+([Check on a run](guides/check-on-a-run.md#is-it-finished)).
 
-The same message naming `/simulations/…` (from asking for a run's details, or from `fetch_results`,
-which looks the run up first) means compose-api has no run with that id that you may see: check the
-id. Someone else's private run answers the same way.
+The same message with the reason *"Simulation with id 14377 not found."* (naming either address)
+means compose-api has no run with that id that you may see: check the id. Someone else's private run
+answers the same way.
 
 ### A run stays `submitting`
 
@@ -174,8 +174,10 @@ account. You can cancel your own runs and runs started without an account, and c
 visibility of your own runs only; a run started without an account always stays public. Signing in
 again won't change this.
 
-Changing a run's visibility can also fail with *"the API answered PATCH … with HTTP 409"*: the run was
-started together with runs (one comparison) that aren't all yours, so they can't change together.
+A refusal with HTTP 409 comes with compose-api's reason on the line below. When cancelling, it says
+the run has already finished, that it is being handed to the cluster right now (*"cancel again in a
+moment"*), or that it has no cluster job to cancel. When changing visibility, it says the run was started together with runs (one
+comparison) that aren't all yours, so they can't change together.
 
 ### A message about signing in again
 
@@ -183,7 +185,18 @@ A message like *"the API rejected this session's credentials … sign in again"*
 `auth0_domain` settings, or say *"the simulation was not submitted"*, even when you were cancelling a
 run) means compose-api didn't accept your sign-in, and the request didn't go through. On the hosted
 connector, disconnect it and **Connect** again ([Getting started](getting-started.md#step-2-sign-in)),
-then ask again. On your own computer, the connector has no valid compose-api credential set.
+then ask again. On your own computer, the credential set for the connector isn't valid.
+
+```{code-block} text
+:class: viva-message
+
+Error calling tool 'cancel_simulation': this needs a compose-api account (compose-api answered HTTP 401): sign in to the connector, or, running viva-mcp yourself, set COMPOSE_API_TOKEN
+```
+
+This comes from a connector with no compose-api account at all, so it can't happen on the hosted
+connector, where you're always signed in. Cancelling a run, listing your own runs, and running an
+uploaded model that needs an environment compose-api doesn't have yet all need one. On your
+own computer, set a compose-api access token ([Other ways](other-ways.md)).
 
 ### Changing whether a run is public
 

@@ -38,13 +38,42 @@ def _doc_messages() -> list[str]:
     return [m for text in _pages().values() for m in MESSAGE_BLOCK.findall(text)]
 
 
+def _module_names() -> dict[str, ast.AST]:
+    """server.py's module-level assignments (``NAME = ...`` and ``NAME: T = ...``), name to value."""
+    found: dict[str, ast.AST] = {}
+    for node in ast.parse(SERVER_SRC).body:
+        if isinstance(node, ast.Assign):
+            found.update({t.id: node.value for t in node.targets if isinstance(t, ast.Name)})
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            found[node.target.id] = node.value
+    return found
+
+
+def _placeholder(value: ast.AST, names: dict[str, ast.AST]) -> str:
+    """A plain string constant from server.py's module level is the text it stands for; any other value is ``.+``."""
+    if isinstance(value, ast.Constant):
+        return re.escape(str(value.value))
+    if isinstance(value, ast.FormattedValue) and isinstance(value.value, ast.Name) and value.value.id in names:
+        name, bound = value.value.id, names[value.value.id]
+        assert isinstance(bound, ast.Constant) and isinstance(bound.value, str), (
+            f"a message uses the module-level {name}, which isn't a plain string; teach _placeholder its exact text"
+            " rather than letting it match anything"
+        )
+        assert value.conversion == -1 and value.format_spec is None, (
+            f"a message formats the module-level {name} ({{{name}!…}} or {{{name}:…}}); teach _placeholder that form"
+        )
+        return re.escape(bound.value)
+    return ".+"
+
+
 def _pattern(node: ast.AST) -> re.Pattern[str] | None:
-    """A string literal as an exact pattern; an f-string with each placeholder as ``.+``."""
+    """A string literal as an exact pattern; an f-string with a module string constant as its text and any
+    other placeholder as ``.+``."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return re.compile(re.escape(node.value))
     if isinstance(node, ast.JoinedStr):
-        parts = [re.escape(str(v.value)) if isinstance(v, ast.Constant) else ".+" for v in node.values]
-        return re.compile("".join(parts))
+        names = _module_names()
+        return re.compile("".join(_placeholder(v, names) for v in node.values))
     return None
 
 
