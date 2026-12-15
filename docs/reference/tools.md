@@ -291,21 +291,25 @@ What it does
 Ask
 : *"List the environments and what each one includes."*
 
-### `list_processes`
+### `environment_manifest`
 
 What it does
-: The process classes registered directly with compose-api, with their inputs.
+: Everything one environment provides: each process and step class, what it does, the settings it takes,
+  and what it reads and writes. This is what a composite is written from.
 
-### `list_steps`
+You can give
+: The environment's name, from `list_environments` (for example `registry_env`).
 
-What it does
-: The step classes registered directly with compose-api, with their inputs.
+Ask
+: *"What can I use in registry_env? Show each class's settings and ports."*
 
 ### `list_simulators`
 
 What it does
-: Every prebuilt simulator setup the service knows, in full, including how each was built.
+: compose-api's older list of simulator versions, each the full recipe for a container, known only by a
+  hash and a database ID. compose-api has marked this list deprecated: it still answers, but it is due to
+  be removed.
 
 Good to know
-: The answer is several hundred KB, too large to be useful in a chat. Ask Claude to summarise it, or use
-  `catalog` instead.
+: The answer is several hundred KB, too large to be useful in a chat, and it doesn't give the names a run
+  uses. To choose where a run goes, ask Claude to list the environments (`list_environments`).

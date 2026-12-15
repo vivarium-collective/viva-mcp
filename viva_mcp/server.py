@@ -116,7 +116,7 @@ COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_
 FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
-CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments")
+CATALOG_TOOLS = ("list_simulators", "catalog", "list_environments", "environment_manifest")
 
 logger = logging.getLogger("viva_mcp")
 
@@ -144,8 +144,9 @@ per solver. Needs no account unless this server signs callers in.
 this server runs locally): run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
 and wiring of classes an existing environment provides. On a hosted server it runs in registry_env \
 (the BioSimulators environment: COPASI, Tellurium and VCell steps) unless `environment` names another \
-from list_environments; no new environment is made for a run. list_environments shows each \
-environment's registry entries, and catalog each entry's curation level and environments.
+from list_environments; no new environment is made for a run. environment_manifest(name) gives \
+an environment's classes with their config schemas and ports, to write the composite from; \
+list_environments lists the environments, and catalog each registry entry's curation level.
 
 Runs are detached: a run_* call returns a simulation id; poll simulation_status(id) until terminal, \
 then fetch_results(id). To read, chart or summarize a results table's numbers, use \
@@ -515,16 +516,15 @@ def whoami() -> dict:
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulators() -> dict:
-    """List the simulators compose-api can run (the run catalog)."""
+    """compose-api's older list of simulator container versions (/core/simulator/list, deprecated).
+
+    Each is a container recipe known only by its hash and database id, and the answer runs to several
+    hundred KB. It gives no name for ``run_simulation``'s ``simulator``: that takes a prebuilt
+    environment's name, the ``simulator`` field of a ``list_environments`` entry. To choose where a run
+    goes, use ``list_environments``.
+    """
     with _session() as s:
         return {"simulators": _jsonable(s.simulators())}
-
-
-@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
-def list_processes() -> dict:
-    """List the process-bigraph processes registered on the service."""
-    with _session() as s:
-        return {"processes": _jsonable(s.processes())}
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
@@ -1085,10 +1085,17 @@ def list_environments() -> dict:
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
-def list_steps() -> dict:
-    """List the process-bigraph Steps registered on the service (the /core steps catalog; see also list_processes)."""
+def environment_manifest(name: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^/]+$")]) -> dict:
+    """What one environment provides: each process and step class with its description, config schema and ports.
+
+    ``name`` comes from ``list_environments`` (for example ``registry_env``). Write a composite from it: a node's
+    ``config`` follows its class's ``config_schema``, and its ``inputs``/``outputs`` wire those ports to the
+    state. In a document, write a class's address as ``local:<module>.<name>`` (its ``module`` and ``name`` here):
+    the ``local:!`` form the manifest lists is never accepted. Then run it with
+    ``run_simulation(document=..., environment=name)``.
+    """
     with _session() as s:
-        return {"steps": _jsonable(s.steps())}
+        return {"environment": name, "manifest": _jsonable(s.environment_manifest(name))}
 
 
 # ---- curated public models (BioSimulations / BioModels): runnable without an account ----
@@ -1224,7 +1231,6 @@ _TOOLS = (
     orient,
     whoami,
     list_simulators,
-    list_processes,
     run_simulation,
     simulation_status,
     fetch_results,
@@ -1239,7 +1245,7 @@ _TOOLS = (
     fetch_dataset,
     catalog,
     list_environments,
-    list_steps,
+    environment_manifest,
     search_biosimulations,
     run_biosimulations_project,
     search_biomodels,
@@ -1514,20 +1520,17 @@ class _HostedPolicy(Middleware):
 
 
 class _AnonymousCatalogCache(ResponseCachingMiddleware):
-    """Caches the catalog tools for callers without an accepted token.
+    """Caches the catalog tools for callers who send no token.
 
-    compose-api filters the registry by the caller's roles, and FastMCP's cache partitions by its own
-    access token, which a passed-through bearer token is not. So a request whose token compose-api
-    has accepted always reaches compose-api; a made-up token is served the anonymous (public) answer.
+    compose-api filters the registry by the caller's roles (a private repository's environments and
+    entries), and FastMCP's cache partitions by its own access token, which a passed-through bearer
+    token is not: every request without sign-in lands in one anonymous partition. So any request with
+    a token reaches compose-api and is never stored. Caching it until compose-api had accepted the token
+    would store a role holder's answer for everyone whenever that check was still running or failed.
     """
 
-    def __init__(self, rate_limit: _CallerRateLimit, **kw: Any) -> None:
-        super().__init__(**kw)
-        self.rate_limit = rate_limit
-
     async def on_call_tool(self, context, call_next):
-        key = _client_key()
-        if key != "anonymous" and key in self.rate_limit.accepted:
+        if _client_key() != "anonymous":
             return await call_next(context)
         return await super().on_call_tool(context, call_next)
 
@@ -1552,7 +1555,6 @@ def _install_hosted_middleware(server: FastMCP) -> None:
         return
     server.add_middleware(
         _AnonymousCatalogCache(
-            rate_limit,
             call_tool_settings=CallToolSettings(
                 included_tools=list(CATALOG_TOOLS), ttl=_int_env("VIVA_MCP_CACHE_TTL", 300)
             ),
