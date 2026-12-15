@@ -1,12 +1,14 @@
 """The viva-mcp FastMCP server.
 
-A thin, stateless wrapper over ``compose_api_client.ext.ComposeSession``. Each tool
-opens a session, makes one call, and returns a JSON-able result. Auth and the base
-URL come from the environment so the same server runs anonymously (public runs),
-with an automation token, or pointed at a local compose-api:
+A thin wrapper over ``compose_api_client.ext.ComposeSession``. Each tool opens a
+session, makes one call, and returns a JSON-able result. Auth and the base URL come
+from the environment so the same server runs anonymously (public runs), with an
+automation token, as the person who ran ``compose-api auth login`` (stdio, with the
+``viva-mcp[login]`` extra), or pointed at a local compose-api:
 
 * ``COMPOSE_API_URL``   — base URL (default ``https://compose.cam.uchc.edu``)
-* ``COMPOSE_API_TOKEN`` — optional bearer token; omit for anonymous (public) runs
+* ``COMPOSE_API_TOKEN`` — optional bearer token; omit for the stored login (stdio) or
+  anonymous (public) runs
 
 RFC-0009 (vivarium-collective/viva-superpowers) is the design. Served over HTTP the
 server is *hosted* (``VIVA_MCP_HOSTED``): it never touches its own filesystem on a
@@ -56,7 +58,7 @@ try:  # attrs ships with compose-api-client; used for generic serialization
 except Exception:  # pragma: no cover - attrs is a hard dep of the client
     _attrs = None
 
-from compose_api_client.ext import ApiError, AuthError, BadRequest, ComposeSession, UncertainOutcomeError
+from compose_api_client.ext import ApiError, AuthError, BadRequest, ComposeSession, StorageError, UncertainOutcomeError
 from starlette.middleware import Middleware as HTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -140,9 +142,10 @@ Two ways to run, smallest first:
 run_biosimulations_project(project_id) / run_biomodel(model_id), each returning one simulation id \
 per solver. Needs no account unless this server signs callers in.
 
-2. Your own composite (needs a compose-api account: the caller's sign-in, or COMPOSE_API_TOKEN where \
-this server runs locally): run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
-and wiring of classes an existing environment provides. On a hosted server it runs in registry_env \
+2. Your own composite (needs a compose-api account: the caller's sign-in, or, where this server runs \
+locally, your `compose-api auth login` (viva-mcp[login]) or COMPOSE_API_TOKEN): \
+run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
+and wiring of classes an existing environment provides. With an account it runs in registry_env \
 (the BioSimulators environment: COPASI, Tellurium and VCell steps) unless `environment` names another \
 from list_environments; no new environment is made for a run. list_environments shows each \
 environment's registry entries, and catalog each entry's curation level and environments.
@@ -259,17 +262,107 @@ def _caller_token() -> str | None:
     return _token_from_request()
 
 
+#: Whether a call may act as the person who ran ``compose-api auth login``. ``main`` turns it on for the
+#: stdio transport only: a private pipe to the one local client that started this process. Over HTTP it
+#: stays off, because any process that can reach the port could otherwise act as that person.
+_LOCAL_LOGIN = False
+#: Whether a stored login has been seen (found, or failed while read) in this process. Only ever turns on. Once on,
+#: "no login stored" is the end of a login (it expired, its renewal was refused, the person signed out), not a
+#: machine that never had one, so a call stops with ``LOGIN_ENDED`` instead of quietly going out anonymous and public.
+_LOGIN_SEEN = False
+
+LOGIN_ENDED = (
+    "your compose-api login has ended or could not be renewed: run `compose-api auth login`, then try again "
+    "(restart viva-mcp to run without an account instead)"
+)
+
+
+_LOGIN_LOCK = threading.Lock()
+
+
+class _LoginRequired:
+    """The stored login as a ``ComposeSession`` credential source that never lets a request go out anonymous.
+
+    The client sends a request with no credential when its source has none, and a login that is deleted between
+    this server's check and the request (another call's failed renewal, ``compose-api auth logout``) has none.
+    That request would be a public run. Here it raises ``LOGIN_ENDED`` instead.
+    """
+
+    def __init__(self, login) -> None:
+        self.login = login
+
+    def current(self):
+        try:
+            credential = self.login.current()
+        except AuthError as error:
+            raise ToolError(LOGIN_ENDED) from error
+        if credential is None:
+            raise ToolError(LOGIN_ENDED)
+        return credential
+
+    def renew(self, rejected):
+        return self.login.renew(rejected)
+
+    def confirmed(self, credential, at) -> None:
+        self.login.confirmed(credential, at)
+
+
+def _local_login_session() -> ComposeSession | None:
+    """A session signed in as the person who ran ``compose-api auth login``, or ``None``.
+
+    That is the compose-api client's own ``signed_in_session``: the login the CLI stored for its profile,
+    renewed when it is about to expire, sent only to that profile's own API. ``None`` means this process may
+    not use it (HTTP, or hosted), the ``[login]`` extra is not installed, or no login was ever stored for
+    ``COMPOSE_API_URL``. Never an anonymous call for a person who has (had) one: a login that ended raises
+    ``LOGIN_ENDED``, here or in the request itself (``_LoginRequired``), and a credential store that cannot be
+    read raises ``StorageError``. The check is under a lock, so a call that finds the login gone cannot run
+    between another call's failed renewal (which deletes it) and that call's recording of it.
+    """
+    global _LOGIN_SEEN
+    if not _LOCAL_LOGIN or _hosted():
+        return None
+    try:
+        from compose_api_client.auth.signed_in import signed_in_session
+    except ImportError:  # the compose-api-client[auth] extra, installed by viva-mcp[login]
+        return None
+    with _LOGIN_LOCK:
+        session = signed_in_session(url=os.getenv("COMPOSE_API_URL", DEFAULT_URL))
+        # ``tokens`` is set for any profile that can sign in, stored login or not: only ``current()`` says
+        # whether one is stored (None: the request would go out anonymously). It runs on a worker thread here
+        # (it opens its own event loop) and may renew an expiring token, which is what the request would do.
+        try:
+            found = session.tokens is not None and session.tokens.current() is not None
+        except BaseException as error:
+            session.close()
+            if isinstance(error, Exception) and not isinstance(error, StorageError):
+                _LOGIN_SEEN = True  # a login existed to be read; an unreadable store says nothing either way
+            if isinstance(error, AuthError):
+                raise ToolError(LOGIN_ENDED) from error
+            raise
+        if found:
+            _LOGIN_SEEN = True
+            session.tokens = _LoginRequired(session.tokens)
+            return session
+        session.close()
+        if _LOGIN_SEEN:
+            raise ToolError(LOGIN_ENDED)
+        return None
+
+
 def _session() -> ComposeSession:
     """A compose-api session.
 
     Token resolution is per-request first: the caller's token wins (``_caller_token``: the
     signed-in caller's, or a bearer header), else ``COMPOSE_API_TOKEN`` from the environment
-    (stdio / single-identity local use), else anonymous (public runs).
+    (stdio / single-identity local use), else the stored ``compose-api auth login`` (stdio only,
+    ``_local_login_session``), else anonymous (public runs).
     """
-    return ComposeSession(
-        base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL),
-        token=_caller_token() or os.getenv("COMPOSE_API_TOKEN") or None,
-    )
+    token = _caller_token() or os.getenv("COMPOSE_API_TOKEN") or None
+    if token is None:
+        login = _local_login_session()
+        if login is not None:
+            return login
+    return ComposeSession(base_url=os.getenv("COMPOSE_API_URL", DEFAULT_URL), token=token)
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -289,11 +382,33 @@ def _hosted() -> bool:
 
 
 def _has_identity() -> bool:
-    """A compose-api credential is in effect: the request's bearer token, or the server's own token.
+    """A compose-api credential was given to this server: the request's bearer token, or its own token.
 
-    viva-mcp does not verify the token; compose-api does, and rejects an invalid one with 401.
+    viva-mcp does not verify the token; compose-api does, and rejects an invalid one with 401. A stored
+    ``compose-api auth login`` is not counted here (it needs the credential store read): ask the session,
+    ``_identified``.
     """
     return bool(_caller_token() or os.getenv("COMPOSE_API_TOKEN"))
+
+
+def _identified(session: ComposeSession) -> bool:
+    """Whether this session sends a credential: a token (the request's, sign-in's, the environment's) or the stored
+    login. Decided by the session a call actually uses, so the answer cannot differ from what goes on the wire."""
+    return session.tokens is not None
+
+
+def _login_hint() -> str | None:
+    """Why a stdio server is anonymous, when the cause is one the person can fix; else ``None``."""
+    if not _LOCAL_LOGIN or _hosted() or _has_identity():
+        return None
+    try:
+        import compose_api_client.auth.signed_in  # noqa: F401
+    except ImportError:
+        return "to act as your compose-api account, install viva-mcp[login] and run `compose-api auth login`"
+    return (
+        f"no stored compose-api login applies to {_public_url()}; to act as your account, run "
+        "`compose-api auth login` (a login is only ever sent to its own API)"
+    )
 
 
 def _public_url() -> str:
@@ -493,10 +608,13 @@ def whoami() -> dict:
         out["token_source"] = (
             ("sign-in" if _signed_in() else "request") if _caller_token()
             else "env" if os.getenv("COMPOSE_API_TOKEN")
+            else "login" if _identified(s)  # the stored login, found by _session() above
             else "anonymous"
         )
         if out["token_source"] == "anonymous":
             out["principal"] = None  # no credential to resolve: runs are anonymous and public
+            if hint := _login_hint():
+                out["hint"] = hint
         else:
             try:
                 out["principal"] = _jsonable(s.whoami())
@@ -548,9 +666,10 @@ def run_simulation(
     one, run a curated public model with ``run_biosimulations_project`` or ``run_biomodel``.
 
     ``environment`` names the environment to run in (``list_environments`` lists them, with the
-    registry entries each holds). On a hosted server a run with none named runs in ``registry_env``,
-    the BioSimulators environment (COPASI, Tellurium and VCell steps, ReaDDy, SED-ML tools); name
-    another to use its classes. No new environment is made for a run there: use one that exists.
+    registry entries each holds). A run with an account (a hosted server, sign-in, a token, or a stored
+    ``compose-api auth login``) and none named runs in ``registry_env``, the BioSimulators environment
+    (COPASI, Tellurium and VCell steps, ReaDDy, SED-ML tools); name another to use its classes. No new
+    environment is made for such a run: use one that exists.
 
     The run is **detached** by default: the tool returns a simulation id; poll with
     ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
@@ -560,6 +679,8 @@ def run_simulation(
     """
     if (document is None) == (document_path is None):
         raise ToolError("pass exactly one of `document` (the composite's JSON text) or `document_path`")
+    environment = (environment or "").strip() or None  # an empty value is "none", not a name
+    simulator = (simulator or "").strip() or None
     if _hosted():
         if document_path is not None:
             raise ToolError(
@@ -577,10 +698,6 @@ def run_simulation(
                 "token). Without one, run a curated public model: search_biosimulations + "
                 "run_biosimulations_project, or search_biomodels + run_biomodel."
             )
-    if environment is None and simulator is None and (_hosted() or _signed_in()):
-        # Never let compose-api infer a remote caller's environment: for a signed-in caller it makes
-        # and builds one for a document no environment covers (docs/mcp-and-builds.md).
-        environment = DEFAULT_ENVIRONMENT
     with tempfile.TemporaryDirectory(prefix="viva-mcp-doc-") as scratch:
         if document is not None:
             limit = _int_env("VIVA_MCP_MAX_DOCUMENT_BYTES", 1024 * 1024)
@@ -599,6 +716,12 @@ def run_simulation(
             if not doc.is_file():
                 raise FileNotFoundError(f"document not found: {doc}")
         with _session() as s:
+            if environment is None and simulator is None and (_hosted() or _signed_in() or _identified(s)):
+                # Never let compose-api infer an identified caller's environment: for a signed-in caller it makes
+                # and builds one for a document no environment covers (docs/mcp-and-builds.md). Any credential
+                # counts (sign-in, a bearer token, COMPOSE_API_TOKEN, a stored compose-api login), and it is the
+                # session that submits which says so.
+                environment = DEFAULT_ENVIRONMENT
             experiment = s.submit(
                 doc,
                 simulator=simulator,
@@ -943,12 +1066,12 @@ def change_simulation_visibility(simulation_id: int, visibility: Visibility) -> 
     ``run_biomodel`` / ``run_biosimulations_project`` call) change together: ``simulation_ids`` lists
     every run changed.
     """
-    if not _has_identity():
-        raise ToolError(
-            "changing a run's visibility needs a compose-api account, and only the run's owner may change it; "
-            "a run submitted without one is always public"
-        )
     with _session() as s:
+        if not _identified(s):
+            raise ToolError(
+                "changing a run's visibility needs a compose-api account, and only the run's owner may change it; "
+                "a run submitted without one is always public"
+            )
         changed = s.change_simulation_visibility(simulation_id, visibility)
     return {"simulation_id": simulation_id, **_jsonable(changed)}
 
@@ -1077,8 +1200,9 @@ def catalog() -> dict:
 def list_environments() -> dict:
     """The environments documents run in, with what their interface manifests hold.
 
-    Pass one as ``run_simulation(environment=...)`` to run a composite there. On a hosted server a run
-    that names none runs in ``registry_env``; locally, compose-api infers it from the document's classes.
+    Pass one as ``run_simulation(environment=...)`` to run a composite there. A run with an account
+    that names none runs in ``registry_env``; an anonymous local run leaves it to compose-api, which
+    infers it from the document's classes.
     """
     with _session() as s:
         return {"environments": _jsonable(s.environments())}
@@ -1303,7 +1427,7 @@ class _CallerFacingErrors(Middleware):
             return await call_next(context)
         except ToolError as e:
             cause = e.__cause__
-            if isinstance(cause, AuthError) and not _has_identity():
+            if isinstance(cause, AuthError) and not (_has_identity() or _LOGIN_SEEN):
                 raise ToolError(f"Error calling tool {context.message.name!r}: {NEEDS_AN_ACCOUNT}") from cause
             lines = _rejection_lines(cause) if isinstance(cause, ApiError) else []
             message = _public_text("\n".join([str(e), *(f"- {line}" for line in lines)]))
@@ -1640,8 +1764,10 @@ def main() -> None:
     Auth is per-request first: over the HTTP transports a client's own
     ``Authorization: Bearer <token>`` header identifies it to compose-api (so one
     hosted deployment serves many users), falling back to ``COMPOSE_API_TOKEN`` from
-    the environment (stdio / single-identity local use), else anonymous public runs.
+    the environment (stdio / single-identity local use), else (stdio only, with the
+    ``viva-mcp[login]`` extra) the stored ``compose-api auth login``, else anonymous public runs.
     """
+    global _LOCAL_LOGIN
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -1702,6 +1828,7 @@ def main() -> None:
             )
 
     if args.transport == "stdio":
+        _LOCAL_LOGIN = True  # a private pipe to the one local client: it may act as the stored login
         mcp.run()
     else:
         if auth == "none":

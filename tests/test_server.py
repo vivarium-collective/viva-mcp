@@ -75,6 +75,8 @@ def test_id_of_reads_compose_api_simulation_database_id():
 class _FakeSession:
     """Context-manager stand-in for ComposeSession."""
 
+    tokens = None  # like ComposeSession.tokens: None means no credential source (anonymous)
+
     def __enter__(self):
         return self
 

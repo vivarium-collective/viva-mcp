@@ -56,6 +56,7 @@ class _Compose:
     def __init__(self, *, base_url, token):
         _Compose.sessions.append({"base_url": base_url, "token": token})
         self.base_url, self.token = base_url, token
+        self.tokens = token or None  # like ComposeSession.tokens: None means anonymous
 
     def __enter__(self):
         return self
@@ -530,8 +531,9 @@ async def test_a_signed_in_run_names_its_environment_with_hosted_mode_off(monkey
 
 
 async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tmp_path):
-    """Falsifies: the hosted default reaches local (stdio) runs, whose caller uses their own token and
-    whose environment compose-api infers, as it would for that token from the compose-api CLI."""
+    """Falsifies: the default environment reaches an anonymous local (stdio) run, which compose-api leaves
+    to infer from the document's classes as before. A local run with an account (a token, or a stored
+    ``compose-api auth login``) does name one: tests/test_login.py."""
     monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
     sent = _submits_through_the_real_client(monkeypatch)
     doc = tmp_path / "model.pbg"

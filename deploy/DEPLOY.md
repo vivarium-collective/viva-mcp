@@ -124,8 +124,9 @@ off for stdio). Its callers are remote, so:
   names an environment (or a prebuilt `simulator`). A run that named none would have compose-api
   infer one, and for a signed-in caller make and build a new one, so the server never lets it: it
   runs only environments compose-api already has ([`docs/mcp-and-builds.md`](../docs/mcp-and-builds.md)).
-  This holds with sign-in even when `VIVA_MCP_HOSTED=0`; with `VIVA_MCP_HOSTED=0` and
-  `VIVA_MCP_AUTH=none` (a private deployment) the environment is left to compose-api, as locally.
+  This holds with sign-in even when `VIVA_MCP_HOSTED=0`, and for any caller with a token; with
+  `VIVA_MCP_HOSTED=0` and `VIVA_MCP_AUTH=none` (a private deployment) only an anonymous caller's run is left to
+  compose-api, as locally.
 - **Anonymous callers run curated public models only** (`VIVA_MCP_AUTH=none`; with sign-in there are none). They can browse everything and use
   `run_biosimulations_project` / `run_biomodel`; uploading their own composite
   (`run_simulation`) needs a compose-api bearer token, which compose-api verifies.
