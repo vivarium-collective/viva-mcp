@@ -14,7 +14,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
-| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. Detached by default; locally `wait=True` blocks | `submit` / `wait` |
+| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (hosted default `registry_env`). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
 | `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline (hosted), with a download link when the run is public | `download` / `results` |
 | `read_results_table` | One results CSV's numbers, reduced to fit one answer (constant columns set aside, rows evenly thinned) with each column's range from every row: for plotting and summarizing | `results` |
@@ -36,8 +36,9 @@ viva-mcp is the **hosted** counterpart to the local **viva-local** connector (vi
 | `run_biomodel` | Run a BioModels model with one or more SED-ML solvers and compare them; returns `simulation_ids` | `run_biomodel` |
 
 These run published models with the SED-ML solvers (copasi, tellurium, vcell). Your own
-composites (`run_simulation`) can use any public, registered process class (`catalog`),
-including the viva workspaces registered on compose-api.
+composites (`run_simulation`) can use the process classes of any environment compose-api
+already has (`list_environments`), including the viva workspaces that are in one. A registry
+entry no environment holds (`catalog` lists those too) can't be run through a hosted server.
 
 ### Observability, datasets, and registry
 
@@ -158,6 +159,10 @@ transports). A hosted server shares no filesystem with its callers, so:
 - `run_simulation` takes the composite's text (`document`); `document_path` and `wait=True`
   are refused, and `fetch_results` / `fetch_dataset` return content inline instead of writing
   files, plus a download link when the run is public (a browser link carries no sign-in).
+- `run_simulation` always names an environment: `registry_env` (the BioSimulators adapters)
+  unless the caller names another. A run that named none would have compose-api infer one,
+  and for a signed-in caller make and build a new one; the hosted server never makes a new
+  environment or version ([docs/mcp-and-builds.md](docs/mcp-and-builds.md)).
 - **Anonymous callers** (`VIVA_MCP_AUTH=none` only) can browse and run curated public models;
   uploading your own composite needs a compose-api account (a bearer token).
 - Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
@@ -209,8 +214,10 @@ caller without an account is told it needs one.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an
-> external model file needs an `.omex` bundle instead (local only). The environment is
-> inferred from the document's process classes; `list_environments` shows the choices.
+> external model file needs an `.omex` bundle instead (local only). `environment` names the
+> environment to run in (`list_environments` shows the choices). Locally, with none named,
+> compose-api infers it from the document's process classes; a hosted server names
+> `registry_env`.
 
 ## License
 

@@ -467,6 +467,82 @@ async def test_visibility_reaches_compose_api_through_the_real_client(monkeypatc
     assert changed == {"simulation_id": 6, "visibility": "public", "simulation_ids": [6, 7]}
 
 
+def _submits_through_the_real_client(monkeypatch) -> list[httpx.Request]:
+    """Put the real compose-api client in place of ``_Compose`` (only the HTTP transport is fake) and
+    return the list each ``POST /simulation/run`` it sends is appended to (answered 400 "probe")."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/simulation/run":
+            sent.append(request)
+        return httpx.Response(400, json={"detail": "probe"})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=transport))
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("args", "environment", "simulator"),
+    [
+        ({}, "registry_env", None),
+        ({"environment": "mash-034e5f30bb"}, "mash-034e5f30bb", None),
+        ({"simulator": "viva-biogears"}, None, "viva-biogears"),
+    ],
+    ids=["none-named", "environment-named", "simulator-named"],
+)
+async def test_a_hosted_run_always_names_its_environment(monkeypatch, args, environment, simulator):
+    """Falsifies: a hosted ``run_simulation`` reaches compose-api with no environment named, which lets
+    compose-api infer one, and for a signed-in caller make and build a new environment for a document no
+    environment covers (docs/mcp-and-builds.md); or a named environment is replaced; or the default is
+    added beside ``simulator``, which compose-api refuses as a disagreement. Checked on the real client's
+    request, so it also fails if the client stops sending ``environment``."""
+    sent = _submits_through_the_real_client(monkeypatch)
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        with pytest.raises(ToolError, match="probe"):
+            await c.call_tool("run_simulation", {"document": DOC, **args})
+    [request] = sent
+    assert request.url.params.get("environment") == environment
+    assert request.url.params.get("simulator") == simulator
+
+
+async def test_a_signed_in_run_names_its_environment_with_hosted_mode_off(monkeypatch, tmp_path):
+    """Falsifies: turning hosted mode off (``VIVA_MCP_HOSTED=0``) on a server whose callers sign in lets
+    their runs reach compose-api with no environment named, where inference can build one for them.
+    Sign-in itself is stood in for (``mcp.auth`` set, the caller's token given); tests/test_sign_in.py runs
+    the real one."""
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
+    monkeypatch.setattr(server.mcp, "auth", object())
+    monkeypatch.setattr(server, "_signed_in_token", lambda: SimpleNamespace(token="signed-in-token"))
+    sent = _submits_through_the_real_client(monkeypatch)
+    doc = tmp_path / "model.pbg"
+    doc.write_text(DOC)
+    async with Client(server.mcp) as c:
+        with pytest.raises(ToolError, match="probe"):
+            await c.call_tool("run_simulation", {"document_path": str(doc)})
+    [request] = sent
+    assert request.url.params.get("environment") == "registry_env"
+    assert request.headers["authorization"] == "Bearer signed-in-token"
+
+
+async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tmp_path):
+    """Falsifies: the hosted default reaches local (stdio) runs, whose caller uses their own token and
+    whose environment compose-api infers, as it would for that token from the compose-api CLI."""
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
+    sent = _submits_through_the_real_client(monkeypatch)
+    doc = tmp_path / "model.pbg"
+    doc.write_text(DOC)
+    async with Client(server.mcp) as c:
+        with pytest.raises(ToolError, match="probe"):
+            await c.call_tool("run_simulation", {"document_path": str(doc)})
+    [request] = sent
+    assert "environment" not in request.url.params
+
+
 async def test_change_simulation_visibility_needs_an_account():
     """Falsifies: an anonymous caller's visibility change reaches compose-api, whose 401 the client words
     as a problem with this session's credentials (none were sent)."""

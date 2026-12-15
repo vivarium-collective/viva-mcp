@@ -68,6 +68,12 @@ DEFAULT_URL = "https://compose.cam.uchc.edu"
 #: compose-api (``list_simulations`` / ``ComposeSession.simulations(tags=[...])``).
 RUN_TAG = "viva-mcp"
 
+#: The environment a hosted ``run_simulation`` names when the caller names none: compose-api's shared
+#: environment (the BioSimulators adapters). A run that names no environment has compose-api infer one, and
+#: for a signed-in caller that can make and build a new one; a named environment never builds
+#: (docs/mcp-and-builds.md).
+DEFAULT_ENVIRONMENT = "registry_env"
+
 #: The claim in which compose-api's Auth0 tenant lists a signed-in user's roles (compose-api
 #: ``authentication.py``, ``ROLES_CLAIM``). Only tokens issued to a signed-in user carry it.
 ROLES_CLAIM = "https://api.biosimulations.org/roles"
@@ -135,9 +141,11 @@ run_biosimulations_project(project_id) / run_biomodel(model_id), each returning 
 per solver. Needs no account unless this server signs callers in.
 
 2. Your own composite (needs a compose-api account: the caller's sign-in, or COMPOSE_API_TOKEN where \
-this server runs locally): run_simulation(document=<the composite's `.pbg` JSON text>). catalog / list_environments / \
-list_steps / list_processes / list_simulators show which process and step classes a document may \
-use.
+this server runs locally): run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
+and wiring of classes an existing environment provides. On a hosted server it runs in registry_env \
+(the BioSimulators environment: COPASI, Tellurium and VCell steps) unless `environment` names another \
+from list_environments; no new environment is made for a run. list_environments shows each \
+environment's registry entries, and catalog each entry's curation level and environments.
 
 Runs are detached: a run_* call returns a simulation id; poll simulation_status(id) until terminal, \
 then fetch_results(id). To read, chart or summarize a results table's numbers, use \
@@ -529,13 +537,20 @@ def run_simulation(
     wait: bool = False,
     timeout: float = 600.0,
     visibility: Visibility | None = None,
+    environment: str | None = None,
 ) -> dict:
     """Submit a process-bigraph composite document to compose-api for simulation.
 
-    Pass the composite itself as ``document`` (the ``.pbg`` JSON text). ``document_path``, a path
-    to a ``.pbg``/``.omex`` file, works only when this server runs locally (stdio), not on a hosted
+    Pass the composite itself as ``document`` (the ``.pbg`` JSON text): the parameters and wiring of
+    process and step classes an environment already provides. ``document_path``, a path to a
+    ``.pbg``/``.omex`` file, works only when this server runs locally (stdio), not on a hosted
     server. On a hosted server, uploading your own composite needs a compose-api account; without
     one, run a curated public model with ``run_biosimulations_project`` or ``run_biomodel``.
+
+    ``environment`` names the environment to run in (``list_environments`` lists them, with the
+    registry entries each holds). On a hosted server a run with none named runs in ``registry_env``,
+    the BioSimulators environment (COPASI, Tellurium and VCell steps, ReaDDy, SED-ML tools); name
+    another to use its classes. No new environment is made for a run there: use one that exists.
 
     The run is **detached** by default: the tool returns a simulation id; poll with
     ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
@@ -562,6 +577,10 @@ def run_simulation(
                 "token). Without one, run a curated public model: search_biosimulations + "
                 "run_biosimulations_project, or search_biomodels + run_biomodel."
             )
+    if environment is None and simulator is None and (_hosted() or _signed_in()):
+        # Never let compose-api infer a remote caller's environment: for a signed-in caller it makes
+        # and builds one for a document no environment covers (docs/mcp-and-builds.md).
+        environment = DEFAULT_ENVIRONMENT
     with tempfile.TemporaryDirectory(prefix="viva-mcp-doc-") as scratch:
         if document is not None:
             limit = _int_env("VIVA_MCP_MAX_DOCUMENT_BYTES", 1024 * 1024)
@@ -587,6 +606,7 @@ def run_simulation(
                 description=description,
                 tags=(RUN_TAG,),
                 visibility=visibility,
+                environment=environment,
             )
             _report_runs(1)
             if wait:
@@ -1057,7 +1077,8 @@ def catalog() -> dict:
 def list_environments() -> dict:
     """The environments documents run in, with what their interface manifests hold.
 
-    A submitted document's environment is inferred from its process classes; this lists the choices.
+    Pass one as ``run_simulation(environment=...)`` to run a composite there. On a hosted server a run
+    that names none runs in ``registry_env``; locally, compose-api infers it from the document's classes.
     """
     with _session() as s:
         return {"environments": _jsonable(s.environments())}
