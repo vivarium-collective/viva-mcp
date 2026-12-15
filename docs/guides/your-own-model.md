@@ -29,12 +29,15 @@ Claude uses `catalog`. Each entry is a software package that provides process an
 - **Curation level**: how far the service has checked it. `tested` means the service runs its tests;
   `installable` means it installs cleanly; `listed` means it's known but not checked.
 - **Its source**: repository and version.
-- **Environments**: which [environments](../concepts.md#glossary) include it.
+- **Environments**: which [environments](../concepts.md#glossary) include it. A package no environment
+  includes yet can't be used in a composite on the hosted connector.
 
 > *"List the environments and what each one includes."*
 
-Claude uses `list_environments`. The service picks the environment a composite runs in from the
-classes it uses.
+Claude uses `list_environments`. On the hosted connector a composite runs in `registry_env`, the
+BioSimulators environment (the COPASI, Tellurium and VCell solvers, ReaDDy, and SED-ML tools), unless
+you name another environment that includes the classes it uses. The hosted connector never builds a
+new environment for a run: it runs what compose-api already has.
 
 `list_processes` and `list_steps` list the process and step classes registered directly with
 compose-api, with their inputs. `list_simulators` lists every prebuilt simulator setup in full,
@@ -54,8 +57,8 @@ Give Claude your composite, or ask Claude to write one from the catalog, and say
 to follow like any other run ([Check on a run](check-on-a-run.md)).
 
 - **Size.** A composite can be at most {{ document }} of text.
-- **Your choices.** Besides the composite itself: how long to simulate, a description, and optionally a
-  prebuilt simulator environment by name (otherwise the service works out the environment).
+- **Your choices.** Besides the composite itself: how long to simulate, a description, and optionally the
+  environment to run in, by name (otherwise `registry_env`).
 - **Runs are private.** A run belongs to you, and is private unless you ask for it to be public, when
   you start it or later ([Privacy](../reference/privacy.md)).
 - **If it's rejected**, the answer lists compose-api's reasons, such as an unknown class or a missing

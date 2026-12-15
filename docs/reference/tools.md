@@ -265,8 +265,8 @@ What it does
 : Runs your own process-bigraph composite, given as the file's text.
 
 You can give
-: The composite (at most {{ document }}); optionally how long to simulate, a description, and a
-  prebuilt simulator environment by name (otherwise the service works out the environment); whether
+: The composite (at most {{ document }}); optionally how long to simulate, a description, and the
+  environment to run in, by name (otherwise `registry_env`, the BioSimulators environment); whether
   the run is public (private if you don't say).
 
 Good to know
@@ -276,8 +276,9 @@ Good to know
 ### `catalog`
 
 What it does
-: Every package installed on the service: its curation level (tested, installable or listed), source,
-  and which environments include it. The best starting point for building a composite.
+: Every package the service knows of: its curation level (tested, installable or listed), source,
+  and which environments include it. A composite can use a package only once an environment includes
+  it. The best starting point for building a composite.
 
 Ask
 : *"What's in the compose-api catalog?"*

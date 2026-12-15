@@ -24,6 +24,7 @@ exclude_patterns = [
     "_snippets",
     "compose-api-study-endpoints-spec.md",
     "connector-convergence-and-hosted-parity.md",
+    "mcp-and-builds.md",
 ]
 
 html_theme = "pydata_sphinx_theme"
