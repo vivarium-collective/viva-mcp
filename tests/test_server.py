@@ -143,6 +143,7 @@ async def test_all_expected_tools_registered():
         "fetch_dataset",
         "catalog",
         "list_environments",
+        "environment_manifest",
         "list_steps",
         # curated public models (runnable without an account)
         "search_biosimulations",

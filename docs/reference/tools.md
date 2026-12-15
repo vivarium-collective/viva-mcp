@@ -291,15 +291,29 @@ What it does
 Ask
 : *"List the environments and what each one includes."*
 
+### `environment_manifest`
+
+What it does
+: Everything one environment provides: each process and step class, what it does, the settings it takes,
+  and what it reads and writes. This is what a composite is written from.
+
+You can give
+: The environment's name, from `list_environments` (for example `registry_env`).
+
+Ask
+: *"What can I use in registry_env? Show each class's settings and ports."*
+
 ### `list_processes`
 
 What it does
-: The process classes registered directly with compose-api, with their inputs.
+: compose-api's older list of process classes. It isn't what the environments provide: use
+  `environment_manifest` to see what you can put in a composite.
 
 ### `list_steps`
 
 What it does
-: The step classes registered directly with compose-api, with their inputs.
+: compose-api's older list of step classes. It isn't what the environments provide: use
+  `environment_manifest` to see what you can put in a composite.
 
 ### `list_simulators`
 

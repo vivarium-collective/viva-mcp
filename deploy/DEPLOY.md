@@ -135,8 +135,9 @@ off for stdio). Its callers are remote, so:
   Anthropic's addresses and clients mint MCP session ids freely, so nothing tells them apart.
   A bearer token gets a bucket of its own once compose-api has accepted it (one `GET /auth/me`,
   remembered for an hour; a refusal for a minute; one check per token at a time); until then its
-  requests count as anonymous, and are served the anonymous catalog cache, so a made-up token
-  buys nothing. Run tools also draw on one server-wide **run budget**, whoever calls: a call
+  requests count as anonymous, so a made-up token buys nothing. Only requests without a token
+  are served from the catalog cache: compose-api's answer to a token can include what only its
+  roles may see. Run tools also draw on one server-wide **run budget**, whoever calls: a call
   reserves one run and is charged for every run it started (a curated model runs once per
   solver and SED-ML task), even when the caller gives up before the answer; a call that fails
   or starts nothing is refunded, unless compose-api may have started it anyway (the client's
@@ -161,7 +162,7 @@ off for stdio). Its callers are remote, so:
 | `VIVA_MCP_RUNS_PER_HOUR` / `VIVA_MCP_RUN_BURST` | `60` / `10` | Server-wide budget of compose-api runs (not calls), and burst. |
 | `VIVA_MCP_FETCH_CONCURRENCY` | `2` | Hosted downloads held in memory at once; a call that waits 10 s for one is refused. |
 | `VIVA_MCP_FETCH_MAX_BYTES` | `67108864` | Largest dataset a hosted `fetch_dataset` downloads. |
-| `VIVA_MCP_CACHE_TTL` | `300` | Seconds an anonymous catalog answer is cached (`list_simulators`, `list_processes`, `list_steps`, `catalog`, `list_environments`). |
+| `VIVA_MCP_CACHE_TTL` | `300` | Seconds the answer to a request without a token is cached (`list_simulators`, `list_processes`, `list_steps`, `catalog`, `list_environments`, `environment_manifest`), so it can be that much older than compose-api's. |
 | `VIVA_MCP_INLINE_MAX_BYTES` | `65536` | Text returned inline per fetch (smallest files first; `fetch_results(files=[…])` picks files). |
 | `VIVA_MCP_MAX_DOCUMENT_BYTES` | `1048576` | Largest `document` accepted. |
 

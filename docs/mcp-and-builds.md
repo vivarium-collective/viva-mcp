@@ -105,15 +105,15 @@ workbench, and the project's owners agree the MCP should have it.
 
 ## Gaps for writing JSON without builds (later items, not this change)
 
-1. **No tool shows what an environment provides.** `GET /registry/environments/{name}/manifest`
-   (`registry.py:125`; client `environment_manifest(name)`) returns every component's `address`, `config_schema`,
-   `inputs`, `outputs` and `description`, which is what a caller needs to write the parameters and wiring.
-   viva-mcp exposes only `list_environments` (summaries: entries and a component count). The recommended item is
-   an `environment_manifest` tool.
+1. **What an environment provides (done: the `environment_manifest` tool).** `GET
+   /registry/environments/{name}/manifest` (`registry.py:125`; client `environment_manifest(name)`) returns every
+   component's `module`, `name`, `config_schema`, `inputs`, `outputs` and `description`: what a caller writes the
+   parameters and wiring from. Its `address` is in the `local:!` form, which compose-api never accepts in a
+   document (`validation.py:144`); a document writes `local:<module>.<name>`, and the tool's description says so.
 2. **`list_processes` and `list_steps` mislead.** In production they return compose-api's old `/core` lists: one
    process and three steps, all legacy `bspil_basico`, none of them what the environments provide. The playbook
-   (`INSTRUCTIONS`) no longer points callers at them for a document's classes; whether to keep the two tools is
-   open.
+   (`INSTRUCTIONS`) no longer points callers at them, and their descriptions now say what they are and point at
+   `environment_manifest`. Whether to remove the two tools is open; compose-api marks those routes deprecated.
 3. **Entries no environment holds.** In production 42 of the 65 registry entries (`catalog`) are in no
    environment (2026-12-15: viva-amici, viva-chaste, viva-readdy, viva-openmm, viva-compucell3d, spatio-flux,
    …). Before this change a signed-in caller's run had a mash-up made for them; now a hosted run that uses one is

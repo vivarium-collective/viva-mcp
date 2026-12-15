@@ -15,6 +15,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `orient` | The connector's playbook (same text as the server's MCP instructions) + every tool's one-line purpose; call first if unsure | — |
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
+| `environment_manifest` | One environment's manifest: each process and step class it provides, with its description, config schema and ports (the authoring reference for a composite) | `environment_manifest` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
 | `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (default `registry_env` for a run with an account). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
@@ -195,7 +196,7 @@ transports). A hosted server shares no filesystem with its callers, so:
   uploading your own composite needs a compose-api account (a bearer token).
 - Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
   accepted gets its own), a server-wide **run budget** counted in compose-api runs, and a
-  **kill switch** for runs; catalog answers are cached for anonymous callers. Every run is
+  **kill switch** for runs; catalog answers are cached for requests without a token. Every run is
   tagged `viva-mcp`. Details: [`deploy/DEPLOY.md`](deploy/DEPLOY.md), "Hosted policy".
 
 Run **locally** (stdio) the connector adds two safeguards (security audit, 15 Dec 2026):
