@@ -3,7 +3,7 @@
 :::{admonition} Subject to change
 :class: warning
 
-This is how viva-mcp 0.5.2 works with Claude Code. It is new: version
+This is how viva-mcp 0.6.0 works with Claude Code. It is new: version
 numbers, commands, tool behaviour and what you see will change. If something differs, check the
 [releases](https://github.com/vivarium-collective/viva-mcp/releases).
 :::
@@ -67,14 +67,14 @@ First download viva-mcp and check its version, so that Claude Code doesn't have 
 first starts the connector. It can take a minute.
 
 ```bash
-uvx --from "viva-mcp[login]==0.5.2" python -c 'import viva_mcp; print(viva_mcp.__version__)'
+uvx --from "viva-mcp[login]==0.6.0" python -c 'import viva_mcp; print(viva_mcp.__version__)'
 ```
 
-The last line is `0.5.2`. If it is anything else, or the command fails, stop: the command is safe to
+The last line is `0.6.0`. If it is anything else, or the command fails, stop: the command is safe to
 run again. Now add the connector and check it:
 
 ```bash
-claude mcp remove --scope user viva-mcp-login 2>/dev/null; claude mcp add --scope user viva-mcp-login -- uvx --from "viva-mcp[login]==0.5.2" viva-mcp
+claude mcp remove --scope user viva-mcp-login 2>/dev/null; claude mcp add --scope user viva-mcp-login -- uvx --from "viva-mcp[login]==0.6.0" viva-mcp
 claude mcp get viva-mcp-login
 ```
 

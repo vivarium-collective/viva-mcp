@@ -1,6 +1,6 @@
 [project]
 name = "viva-mcp"
-version = "0.5.2"
+version = "0.6.0"
 description = "Multiscale biology simulation for Claude: run SBML/BioModels, process-bigraph composites, and cell/spatial models over MCP (fronts the compose-api service)."
 license = "Apache-2.0"
 readme = "README.md"

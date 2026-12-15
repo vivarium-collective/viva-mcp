@@ -162,7 +162,7 @@ off for stdio). Its callers are remote, so:
 | `VIVA_MCP_RUNS_PER_HOUR` / `VIVA_MCP_RUN_BURST` | `60` / `10` | Server-wide budget of compose-api runs (not calls), and burst. |
 | `VIVA_MCP_FETCH_CONCURRENCY` | `2` | Hosted downloads held in memory at once; a call that waits 10 s for one is refused. |
 | `VIVA_MCP_FETCH_MAX_BYTES` | `67108864` | Largest dataset a hosted `fetch_dataset` downloads. |
-| `VIVA_MCP_CACHE_TTL` | `300` | Seconds the answer to a request without a token is cached (`list_simulators`, `list_processes`, `list_steps`, `catalog`, `list_environments`, `environment_manifest`), so it can be that much older than compose-api's. |
+| `VIVA_MCP_CACHE_TTL` | `300` | Seconds the answer to a request without a token is cached (`list_simulators`, `catalog`, `list_environments`, `environment_manifest`), so it can be that much older than compose-api's. |
 | `VIVA_MCP_INLINE_MAX_BYTES` | `65536` | Text returned inline per fetch (smallest files first; `fetch_results(files=[…])` picks files). |
 | `VIVA_MCP_MAX_DOCUMENT_BYTES` | `1048576` | Largest `document` accepted. |
 
@@ -235,7 +235,7 @@ with the compose-api/Auth0 work in audit step 7.
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.5.2**
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.6.0**
 (0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
 fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: connector

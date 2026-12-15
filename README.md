@@ -14,10 +14,8 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 |---|---|---|
 | `orient` | The connector's playbook (same text as the server's MCP instructions) + every tool's one-line purpose; call first if unsure | — |
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
-| `list_simulators` | The simulators the service can run | `simulators` |
+| `list_simulators` | compose-api's older, deprecated list of simulator container versions (no names a run uses: `list_environments` gives those) | `simulators` |
 | `environment_manifest` | One environment's manifest: each process and step class it provides, with its description, config schema and ports (the authoring reference for a composite) | `environment_manifest` |
-| `list_processes` | Registered process-bigraph processes | `processes` |
-| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (default `registry_env` for a run with an account). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
 | `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline (hosted), with a download link when the run is public | `download` / `results` |
 | `read_results_table` | One results CSV's numbers, reduced to fit one answer (constant columns set aside, rows evenly thinned) with each column's range from every row: for plotting and summarizing | `results` |
@@ -54,7 +52,6 @@ entry no environment holds (`catalog` lists those too) can't be run through a ho
 | `fetch_dataset` | One dataset file: written locally (stdio), or returned inline (hosted), with a download link when its run is public | `download_dataset` / `dataset_content` |
 | `catalog` | The registry — entries, curation level, providing environments | `catalog` |
 | `list_environments` | The environments documents run in | `environments` |
-| `list_steps` | Registered process-bigraph Steps (the `/core` steps) | `steps` |
 
 Read `catalog` / `list_environments` before authoring a document to see which process/step classes are available and in which environment.
 
@@ -241,7 +238,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 25 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 23 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
