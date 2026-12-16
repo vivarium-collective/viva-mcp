@@ -21,6 +21,8 @@ class _SubmitSession:
     """A stdio session that records a submit and returns a run id (no network). ``tokens`` mirrors
     ComposeSession.tokens: ``None`` means no credential (an anonymous run), which is what the refusal reads."""
 
+    last: dict = {}  # what the last submit was given
+
     def __init__(self, token: str | None = None):
         self.tokens = token or None
 
@@ -31,6 +33,8 @@ class _SubmitSession:
         return False
 
     def submit(self, doc, *, simulator=None, interval=1.0, description=None, tags=(), visibility=None, environment=None):
+        type(self).last = {"visibility": visibility, "environment": environment}
+
         class Exp:
             simulation_database_id = 7
 
@@ -71,6 +75,21 @@ async def test_run_allowed_when_signed_in(monkeypatch):
 async def test_run_allowed_when_operator_opts_the_deployment_in(monkeypatch):
     monkeypatch.setenv("VIVA_MCP_ALLOW_ANONYMOUS", "1")
     assert (await _run({"document": DOC}))["simulation_id"] == 7
+
+
+async def test_asking_for_a_public_run_does_not_opt_in_to_an_anonymous_one():
+    """Falsifies: ``visibility="public"`` is taken for the anonymous opt-in, so someone with no account who asks for
+    a public run is no longer told that the run would be anonymous (``public=True`` is the only opt-in)."""
+    with pytest.raises(exceptions.ToolError, match="ANONYMOUS and its results PUBLIC"):
+        await _run({"document": DOC, "visibility": "public"})
+
+
+async def test_public_true_with_an_account_publishes_nothing(monkeypatch):
+    """Falsifies: ``public=True`` makes an account's run public (it only opts in to an anonymous run; the run's
+    visibility is still left to compose-api, which makes it private)."""
+    monkeypatch.setenv("COMPOSE_API_TOKEN", "a-token")
+    assert (await _run({"document": DOC, "public": True}))["simulation_id"] == 7
+    assert _SubmitSession.last["visibility"] is None
 
 
 def test_allow_anonymous_helper(monkeypatch):

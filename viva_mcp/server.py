@@ -737,7 +737,8 @@ def run_simulation(
     login``) makes the run **anonymous and its results public** — visible to anyone. The connector
     refuses such a run unless you opt in with ``public=True`` (or the deployment sets
     ``VIVA_MCP_ALLOW_ANONYMOUS``), so unpublished work is never made public by accident (security
-    audit, step 4).
+    audit, step 4). ``public=True`` only opts in to such an anonymous run; with an account it changes
+    nothing (to publish an account's run, pass ``visibility="public"``).
 
     The run is **detached** by default: the tool returns a simulation id; poll with
     ``simulation_status`` and collect with ``fetch_results``. Locally, ``wait=True`` blocks (up to
@@ -842,7 +843,8 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
     first, up to a size budget; call again with ``files`` (names from that list) to read particular
     files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
     ``read_results_table``. ``download_url`` is the whole archive, given only for a public run (a
-    private one gets ``download_note`` instead). ``dest_dir`` is not accepted there. Locally (stdio): writes the archive to ``dest_dir`` (a temp dir by default) and returns
+    private one gets ``download_note`` instead). ``dest_dir`` is not accepted there. Locally (stdio): writes the archive to ``dest_dir``, which must be inside the workspace
+    (``VIVA_MCP_WORKSPACE``, else the current directory; by default ``<workspace>/.viva-mcp-downloads``), and returns
     its path and size.
     """
     if _hosted():
@@ -1221,8 +1223,9 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
 
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
     ``download_url`` when its run is public (``download_note`` when private); for the numbers of a run's results table that is too large, use
-    ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``
-    (a temp dir by default) and returns the path and size.
+    ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``,
+    which must be inside the workspace (``VIVA_MCP_WORKSPACE``, else the current directory; by default
+    ``<workspace>/.viva-mcp-downloads``), and returns the path and size.
     """
     if _hosted():
         if dest_dir is not None:

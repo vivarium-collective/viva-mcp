@@ -592,6 +592,17 @@ async def test_bearer_header_uploads_content_as_that_user():
     assert _Compose.sessions[-1]["token"] == "user-token"
 
 
+async def test_a_bearer_header_is_an_account_on_a_non_hosted_http_server(monkeypatch):
+    """Falsifies: the anonymous-run refusal (security audit, step 4) reads a signal that leaves out the request's
+    bearer token, so a person who sends one to a private HTTP deployment with hosted mode off (so the hosted rule
+    that refuses anonymous uploads does not apply) is refused as anonymous."""
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("run_simulation", {"document": DOC})).data
+    assert res["simulation_id"] == 7
+    assert _Compose.sessions[-1]["token"] == "user-token"
+
+
 # --- without sign-in (VIVA_MCP_AUTH=none): only one well-formed bearer token is taken ----------
 
 #: Authorization values that are not one well-formed bearer token: another kind of credential, a bare

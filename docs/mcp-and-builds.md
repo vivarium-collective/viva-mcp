@@ -41,7 +41,7 @@ The word covers three different things, and only the first two are in question h
 
 | Route (compose-api) | Kind | Who may call it | Client 0.7.126 method | Reached by viva-mcp |
 |---|---|---|---|---|
-| `POST /simulation/run` with no environment named: `_inferred` makes a mash-up (`simulation.py:252`) and builds it in the background (`:256`) | A | any **signed-in** caller; anonymous gets 401 "sign in to have one made" (`:246`) | `submit()` without `environment` | **yes**: `run_simulation`, whenever the caller is signed in (v0.4.0 sign-in, or a forwarded bearer token with `VIVA_MCP_AUTH=none`) |
+| `POST /simulation/run` with no environment named: `_inferred` makes a mash-up (`simulation.py:252`) and builds it in the background (`:256`) | A | any **signed-in** caller; anonymous gets 401 "sign in to have one made" (`:246`) | `submit()` without `environment` | **yes**: `run_simulation`, whenever the caller is signed in (v0.5.0 sign-in, or a forwarded bearer token with `VIVA_MCP_AUTH=none`) |
 | `POST /registry/environments/{name}/versions` (`registry.py:505`) | A, or B for a user version | environment administrator; builder role (`environment_builder_role`) for an environment with `user_builds` (`_may_make_versions`, `:466`) | `create_environment_version()` | no |
 | `POST /registry/mash-ups/versions` (`registry.py:684`) | A (administrator: "built here, from code no one has reviewed, as root in the privileged build pod"), B (builder: built on GitHub, pulled) | environment administrator, or builder (`_may_make_mash_up_versions`, `:652`) | not in 0.7.126 | no |
 | `POST /builder/report` (`builder.py:163`) | B (pulls a builder run's image) | only a trusted job of the approved builder workflow (`_trusted_job`, `:37`), not a user | none | no |

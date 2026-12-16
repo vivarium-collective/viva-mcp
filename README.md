@@ -142,7 +142,7 @@ Then in a Claude Code session, `whoami` should report `token_source: login`, and
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
 one, `https://compose.cam.uchc.edu` by default), and never over HTTP. `whoami` says why a server is anonymous
-(`hint`): the extra missing, or no login stored. A keychain that cannot be read is an error, never an anonymous run; so is a login that ends while the server is running (it expired and could not be renewed, or you signed out): runs stop with "run `compose-api auth login`" until you sign in again, instead of being quietly made public. A server that starts with no login stored cannot tell that from never having had one and runs anonymously (public), so check that `whoami` says `token_source: login` before you run anything. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
+(`hint`): the extra missing, or no login stored. A keychain that cannot be read is an error, never an anonymous run; so is a login that ends while the server is running (it expired and could not be renewed, or you signed out): runs stop with "run `compose-api auth login`" until you sign in again, instead of being quietly made public. A server that starts with no login stored cannot tell that from never having had one and is anonymous: `run_simulation` is then refused unless you pass `public=True` (the curated `run_biomodel` / `run_biosimulations_project` still go out anonymously and are public), so check that `whoami` says `token_source: login` before you run anything. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
 
 The `viva` plugin's bundled `viva-mcp` entry is anonymous and, from the plugin's own pin, older; if both are
 enabled their tools share names, so use one.
@@ -245,6 +245,8 @@ compose-api. 0.3.0 adds `orient`, stops hosted
 logs from recording the addresses of compose-api requests (which carry search words and ids),
 adds `read_results_table`, so a results table too large to pass whole still reaches the chat,
 and adds the `visualize_run` MCP Apps prototype and tool annotations.
+0.4.0 hardens the local connector: no silent anonymous runs, downloads confined to the workspace, and run-author
+content in results tagged as untrusted data.
 0.5.0 adds sign-in with compose-api accounts, limited to the `viva-mcp-user` role, served at
 `https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)). A signed-in
 caller's runs are private unless a `run_*` call passes `visibility="public"`
@@ -257,9 +259,10 @@ caller without an account is told it needs one.
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an
 > external model file needs an `.omex` bundle instead (local only). `environment` names the
-> environment to run in (`list_environments` shows the choices). Locally, with none named,
-> compose-api infers it from the document's process classes; a hosted server names
-> `registry_env`.
+> environment to run in (`list_environments` shows the choices). With none named, a run with an
+> account (a hosted server, sign-in, a token or a stored login) uses `registry_env`; an
+> anonymous local run (`public=True`) leaves it to compose-api, which infers it from the
+> document's process classes.
 
 ## License
 
