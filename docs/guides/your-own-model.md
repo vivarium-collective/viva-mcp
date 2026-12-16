@@ -68,13 +68,13 @@ to follow like any other run ([Check on a run](check-on-a-run.md)).
 
 With the connector on your own computer and no account
 ([Other ways to use it](../other-ways.md)), `run_simulation` first refuses: it answers with this, and nothing is started. Claude can then ask again
-with `public=True`, which makes the run public, and it isn't told to check with you first. So if your work
-is unpublished, say so before it tries:
+with `public=True`, which makes the run public. It is told to ask you first, but that is an instruction to
+Claude, not a lock. So if your work is unpublished, say so before it tries:
 
 ```{code-block} text
 :class: viva-message
 
-not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or pass public=True to run in the open on purpose.
+not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or, only if the user agrees this run may be public, pass public=True.
 ```
 
 ## Your account

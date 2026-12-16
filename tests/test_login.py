@@ -21,6 +21,7 @@ from compose_api_client.auth.models import Identity, SessionRecord
 from compose_api_client.auth.storage import MemoryCredentialStore
 from compose_api_client.auth.sources import SyncStoredSession
 from compose_api_client.ext import AuthError, ComposeSession, StorageError
+from compose_api_client.auth.session import AuthSession
 from compose_api_client.profiles import load_profile
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -521,3 +522,56 @@ async def test_a_keychain_that_fails_once_does_not_mark_someone_who_never_had_a_
     await _run({"public": True})  # unlocked, nothing stored: an anonymous run (on purpose), as for anyone without a login
     [request] = wire.runs()
     assert "authorization" not in request.headers
+
+
+PUBLISHED_MODEL_RUNS = [("run_biomodel", {"model_id": "BIOMD0000000012"}),
+                        ("run_biosimulations_project", {"project_id": "Repressilator"})]
+
+
+async def _start(tool: str, args: dict) -> str:
+    """The error a published-model run ends in: compose-api's ("probe": it was sent) or this server's refusal."""
+    async with Client(server.mcp) as c:
+        with pytest.raises(ToolError) as error:
+            await c.call_tool(tool, args)
+    return str(error.value)
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+@pytest.mark.parametrize("ending", ["signed out", "renewal refused"])
+async def test_a_login_that_ended_before_a_restart_does_not_become_a_public_run(wire, tool, args, ending):
+    """Falsifies: after a restart, a person whose login ended has published-model runs sent with no credential,
+    so public and not theirs, with nothing said. ``_LOGIN_SEEN`` is in memory only; the client's mark is not."""
+    wire.stdio()
+    if ending == "signed out":
+        store = wire.stored_login()
+        await AuthSession(wire.profile, store).logout()
+    else:
+        store = wire.stored_login(expires_in=timedelta(hours=-1))
+    wire.keychain(store)
+    if ending == "renewal refused":
+        assert "has ended or could not be renewed" in await _start(tool, args)  # the call that finds it out
+        wire.monkeypatch.setattr(server, "_LOGIN_SEEN", False)  # the restart
+    wire.sent.clear()
+    assert await _start(tool, args) == server.LOGIN_ENDED_PUBLIC
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_after_an_ended_login_a_run_the_user_agreed_to_make_public_still_runs(wire, tool, args):
+    """Falsifies: signing out on purpose leaves published models unrunnable, even as an explicitly public run."""
+    store = wire.stored_login()
+    await AuthSession(wire.profile, store).logout()
+    wire.keychain(store)
+    wire.stdio()
+    assert "probe" in await _start(tool, {**args, "visibility": "public"})
+    assert all("authorization" not in r.headers for r in wire.sent) and wire.sent
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_a_machine_that_never_signed_in_still_runs_published_models(wire, tool, args):
+    """Falsifies: the ended-login refusal catches people who never had a login, closing the no-account route."""
+    wire.keychain(MemoryCredentialStore())
+    wire.stdio()
+    assert "probe" in await _start(tool, args)
+    assert wire.sent
+

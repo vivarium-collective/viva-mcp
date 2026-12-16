@@ -16,8 +16,9 @@ You can make a run **public**, when you start it (*"Run it, and make the runs pu
 - its results come with a download link.
 
 Only you (or an administrator) can change your run's visibility, and you can make it private again. Runs started together
-by one comparison (a published model on several simulators) change together. The connector tells Claude to ask you before changing an existing run to public. It doesn't tell Claude
-to ask before *starting* a public run, so if a run must stay private, say so when you ask for it.
+by one comparison (a published model on several simulators) change together. The connector tells Claude to ask you before changing an existing run to public, and before starting a
+public one. Those are instructions to Claude, not locks, so if a run must stay private, say so when you
+ask for it, and read a run request before you allow it.
 
 ## What the connector stores
 

@@ -62,7 +62,7 @@ uploading your own composite needs a compose-api account (connect with your comp
 ```{code-block} text
 :class: viva-message
 
-not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or pass public=True to run in the open on purpose.
+not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or, only if the user agrees this run may be public, pass public=True.
 ```
 
 The connector has no compose-api account to run as, and nothing was started. Signed in to the hosted
@@ -82,8 +82,14 @@ your compose-api login has ended or could not be renewed: run `compose-api auth 
 Only the connector on your own computer says this. It was using your saved login, and the login has
 ended. Nothing runs, so that nothing becomes public by mistake. Run `compose-api auth login`
 (if you installed with `uvx`, the command is
-`uvx --from 'compose-api-client[cli]' compose-api auth login`) and ask again. Don't
-count on this after the connector restarts: it then has no account, and runs of published models are public.
+`uvx --from 'compose-api-client[cli]' compose-api auth login`) and ask again. From version 0.5.1 it remembers this after a restart too: published models are refused as well, with the next
+message, until you sign in again or agree to a public run.
+
+```{code-block} text
+:class: viva-message
+
+your compose-api login on this computer has ended (you signed out, or it could not be renewed), so this run would be anonymous and PUBLIC: run `compose-api auth login`, or, only if the user agrees this run may be public, pass visibility="public"
+```
 
 ### The run budget
 

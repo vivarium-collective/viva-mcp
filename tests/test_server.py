@@ -433,3 +433,16 @@ def test_reach_hint_hosted_does_not_suggest_client_allowlist(monkeypatch):
     msg = server._reach_hint("Connection refused")
     assert "compose.cam.uchc.edu" in msg
     assert "Capabilities" not in msg
+
+
+async def test_every_tool_that_can_start_a_public_run_says_to_ask_the_user_first():
+    """Falsifies: a tool that can start a run anyone may read (a ``public`` or ``visibility`` argument) gives
+    Claude no instruction to get the user's agreement. Covers tools added later."""
+    async with Client(server.mcp) as c:
+        tools = await c.list_tools()
+    able = [t for t in tools if {"public", "visibility"} & set(t.inputSchema.get("properties", {}))]
+    assert {t.name for t in able} >= {"run_simulation", "run_biomodel", "run_biosimulations_project"}
+    for tool in able:
+        assert "ask the user" in " ".join(tool.description.lower().split()), tool.name
+    assert "ask before passing public=true" in " ".join(server.INSTRUCTIONS.lower().split())
+

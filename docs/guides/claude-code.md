@@ -3,7 +3,7 @@
 :::{admonition} Subject to change
 :class: warning
 
-This is how viva-mcp 0.5.0 (released 16 December 2026) works with Claude Code. It is new: version
+This is how viva-mcp 0.5.1 works with Claude Code. It is new: version
 numbers, commands, tool behaviour and what you see will change. If something differs, check the
 [releases](https://github.com/vivarium-collective/viva-mcp/releases).
 :::
@@ -47,7 +47,7 @@ The second command should report a session that is `valid` and `renewable`, and
 ## 2. Connect viva-mcp to Claude Code
 
 ```bash
-claude mcp remove --scope user viva-mcp-login 2>/dev/null; claude mcp add --scope user viva-mcp-login -- uvx --from "viva-mcp[login]==0.5.0" viva-mcp
+claude mcp remove --scope user viva-mcp-login 2>/dev/null; claude mcp add --scope user viva-mcp-login -- uvx --from "viva-mcp[login]==0.5.1" viva-mcp
 claude mcp get viva-mcp-login
 ```
 
@@ -153,8 +153,8 @@ The error names `viva-biogears` and `registry_env`.
   none named, viva-mcp uses `registry_env`. No new environment is built for your run.
 - Start Claude Code in the folder where you want results: they are saved in its
   `.viva-mcp-downloads`.
-- Your runs are private unless a run call asks for public. Claude isn't told to ask you before
-  starting a public run, so say that a run must stay private.
+- Your runs are private unless a run call asks for public. Claude is told to ask you before starting a public run. That is an instruction, not a lock, so read
+  each run request before you allow it.
 - Without a saved sign-in the connector has no account. See
   [Running as yourself, or in the open](../other-ways.md#running-as-yourself-or-in-the-open) before
   you run anything.
@@ -200,6 +200,7 @@ cp ~/viva-mcp-guide/biogears-plugin/.pbg/exports/biogears_hemorrhage.pbg ~/viva-
 | `token_source` is `anonymous` | There is no saved sign-in. Do step 1 again, then restart Claude Code. |
 | `token_source` is `env` | `COMPOSE_API_TOKEN` is set. Quit Claude Code, `unset` it, and start again. |
 | "not signed in … this run would be ANONYMOUS" | There is no saved sign-in (first row). Nothing was submitted. Do step 1 again and restart Claude Code. Don't ask for a public run. |
+| "your compose-api login on this computer has ended" | Nothing was submitted. Do step 1 again and restart Claude Code. |
 | The numbers command says no matches | Claude Code wasn't started in the workspace folder. Restart it there and download again. |
 | `health_error` | compose-api couldn't be reached. Check that `https://compose.cam.uchc.edu/docs` opens. |
 | `principal_error`, but health is fine | compose-api didn't accept or couldn't confirm your sign-in. Do step 1 again and restart Claude Code. |
