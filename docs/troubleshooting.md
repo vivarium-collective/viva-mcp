@@ -80,8 +80,10 @@ your compose-api login has ended or could not be renewed: run `compose-api auth 
 ```
 
 Only the connector on your own computer says this. It was using your saved login, and the login has
-ended. Nothing runs, so that nothing becomes public by mistake. Run `compose-api auth login` and ask
-again.
+ended. Nothing runs, so that nothing becomes public by mistake. Run `compose-api auth login`
+(if you installed with `uvx`, the command is
+`uvx --from 'compose-api-client[cli]' compose-api auth login`) and ask again. Don't
+count on this after the connector restarts: it then has no account, and runs of published models are public.
 
 ### The run budget
 
@@ -155,19 +157,21 @@ this is a hosted server: it cannot write to your machine. Omit `dest_dir`.
 pass exactly one of `document` (the composite's JSON text) or `document_path`
 ```
 
+These are addressed to Claude more than to you. The connector runs on a server, not on your computer,
+so it can't open your files, can't wait for a run to finish inside one request, and can't save results
+into your folders. Claude normally corrects itself and tries again the right way. If it doesn't, say
+*"Send the composite's text instead"* or *"Start the run, then check on it"*.
+
+The connector on your own computer can also refuse a download folder:
+
 ```{code-block} text
 :class: viva-message
 
 refusing to write outside the workspace: /Users/you/Downloads is not within /Users/you/project. Pass a dest_dir inside the workspace, or set VIVA_MCP_WORKSPACE to the directory downloads may use.
 ```
 
-The last one comes only from the connector on your own computer: it saves downloads inside your working
-folder and nowhere else ([Other ways](other-ways.md#where-results-go)).
-
-These are addressed to Claude more than to you. The connector runs on a server, not on your computer,
-so it can't open your files, can't wait for a run to finish inside one request, and can't save results
-into your folders. Claude normally corrects itself and tries again the right way. If it doesn't, say
-*"Send the composite's text instead"* or *"Start the run, then check on it"*.
+It saves downloads inside your working folder and nowhere else
+([Other ways](other-ways.md#where-results-go)).
 
 ## Checking on runs and results
 
@@ -225,7 +229,10 @@ Error calling tool 'cancel_simulation': this needs a compose-api account (compos
 This comes from a connector with no compose-api account at all, so it can't happen on the hosted
 connector, where you're always signed in. Cancelling a run, listing your own runs, and running an
 uploaded model that needs an environment compose-api doesn't have yet all need one. On your
-own computer, sign in with `compose-api auth login` or set an access token
+own computer, sign in with `compose-api auth login`
+(if you installed with `uvx`, the command is
+`uvx --from 'compose-api-client[cli]' compose-api auth login`)
+or set an access token
 ([Other ways](other-ways.md#running-as-yourself-or-in-the-open)).
 
 ### Changing whether a run is public

@@ -21,8 +21,8 @@ changes, watch the project's [releases on GitHub](https://github.com/vivarium-co
 | Listed in Claude's connector directory | Find it by name in Claude and add it in one click | {bdg-secondary}`Planned` |
 
 {bdg-success}`Built` means finished, tested and released. Most of it came in version 0.3.0; sign-in,
-private runs and changing a run's visibility came in version 0.5.0. It all works from Claude once the
-address is live.
+private runs and changing a run's visibility came in version 0.5.0. It should all work from Claude once the
+address is live and sign-in is set up; sign-in hasn't been tried against the real service yet.
 
 ## In progress
 

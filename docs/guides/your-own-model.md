@@ -67,8 +67,9 @@ to follow like any other run ([Check on a run](check-on-a-run.md)).
   composite's text. Submitting a file by its path works only with the connector on your own computer.
 
 With the connector on your own computer and no account
-([Other ways to use it](../other-ways.md)), `run_simulation` doesn't make your composite public by
-accident: it answers with this, and nothing is started:
+([Other ways to use it](../other-ways.md)), `run_simulation` first refuses: it answers with this, and nothing is started. Claude can then ask again
+with `public=True`, which makes the run public, and it isn't told to check with you first. So if your work
+is unpublished, say so before it tries:
 
 ```{code-block} text
 :class: viva-message

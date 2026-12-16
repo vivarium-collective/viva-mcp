@@ -16,8 +16,8 @@ You can make a run **public**, when you start it (*"Run it, and make the runs pu
 - its results come with a download link.
 
 Only you (or an administrator) can change your run's visibility, and you can make it private again. Runs started together
-by one comparison (a published model on several simulators) change together. The connector tells
-Claude to ask you before making a run public.
+by one comparison (a published model on several simulators) change together. The connector tells Claude to ask you before changing an existing run to public. It doesn't tell Claude
+to ask before *starting* a public run, so if a run must stay private, say so when you ask for it.
 
 ## What the connector stores
 
@@ -64,8 +64,10 @@ doesn't change that.
 ## Other people's runs
 
 Anyone can publish a run, and what's in it (its log, description, file names and files) is whatever its
-author put there, including text written to look like instructions. The connector marks run lists, details,
-logs and files as untrusted data, so that Claude reads them instead of following them. Check anything surprising before you act on it.
+author put there, including text written to look like instructions. The connector marks run lists, details, logs and files as untrusted data, and tells Claude not to follow
+instructions found in any result. The tables that `read_results_table` reads and what `visualize_run`
+draws carry no such mark. This lowers the risk but can't rule it out, so check anything surprising before
+you act on it.
 
 ## Controlling what Claude does
 
