@@ -61,6 +61,12 @@ Everything a tool returns (search results, statuses, file contents) goes into yo
 else Claude reads. Anthropic's terms and your plan's settings govern how chats are kept; viva-mcp
 doesn't change that.
 
+## Other people's runs
+
+Anyone can publish a run, and what's in it (its log, description, file names and files) is whatever its
+author put there, including text written to look like instructions. The connector marks run lists, details,
+logs and files as untrusted data, so that Claude reads them instead of following them. Check anything surprising before you act on it.
+
 ## Controlling what Claude does
 
 You decide which tools Claude may use without asking: in

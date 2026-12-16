@@ -42,7 +42,7 @@ html_css_files = ["viva.css"]
 html_sidebars = {"**": []}
 
 # The date the status notes describe (index, getting-started, status-and-roadmap, your-own-model).
-ASOF = "14 December 2026"
+ASOF = "16 December 2026"
 
 # The connector's limits as a user meets them in production: deploy/kustomize/vxrails/deployment.yaml, else the
 # default in viva_mcp/server.py. Pages use them as {{ name }} (they render in text and titles, not in code or link targets),

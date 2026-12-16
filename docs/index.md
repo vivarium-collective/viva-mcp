@@ -15,8 +15,8 @@ Claude finds the model, starts the runs, checks on them, and tells you what they
 :::{admonition} Status as of {{ asof }}
 :class: warning
 
-The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, is **being deployed and isn't reachable yet**, so
-you can't add the connector to Claude today. Everything marked "Built" below works as soon as the
+The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, **isn't live yet**, so you can't add the
+connector to Claude today. Everything marked "Built" below works as soon as the
 address is live. Use starts as a **trial**: you sign in with a compose-api account that has been given
 access to the connector. [Status and roadmap](status-and-roadmap.md) tracks it.
 :::

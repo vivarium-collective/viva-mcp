@@ -59,9 +59,29 @@ it lasts, report it on the [issue tracker](https://github.com/vivarium-collectiv
 uploading your own composite needs a compose-api account (connect with your compose-api token). Without one, run a curated public model: search_biosimulations + run_biosimulations_project, or search_biomodels + run_biomodel.
 ```
 
-The connector has no compose-api account to run as. Signed in to the hosted connector you shouldn't
-see this; it comes from a connector on your own computer with no credential set. Nothing was started
-([Your own model](guides/your-own-model.md)).
+```{code-block} text
+:class: viva-message
+
+not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or pass public=True to run in the open on purpose.
+```
+
+The connector has no compose-api account to run as, and nothing was started. Signed in to the hosted
+connector you shouldn't see either. The first comes from a privately run server that doesn't ask people
+to sign in; the second from the connector on your own computer, which refuses rather than make your
+composite public by accident ([Other ways](other-ways.md#running-as-yourself-or-in-the-open),
+[Your own model](guides/your-own-model.md)).
+
+### Your login on your own computer
+
+```{code-block} text
+:class: viva-message
+
+your compose-api login has ended or could not be renewed: run `compose-api auth login`, then try again (restart viva-mcp to run without an account instead)
+```
+
+Only the connector on your own computer says this. It was using your saved login, and the login has
+ended. Nothing runs, so that nothing becomes public by mistake. Run `compose-api auth login` and ask
+again.
 
 ### The run budget
 
@@ -135,6 +155,15 @@ this is a hosted server: it cannot write to your machine. Omit `dest_dir`.
 pass exactly one of `document` (the composite's JSON text) or `document_path`
 ```
 
+```{code-block} text
+:class: viva-message
+
+refusing to write outside the workspace: /Users/you/Downloads is not within /Users/you/project. Pass a dest_dir inside the workspace, or set VIVA_MCP_WORKSPACE to the directory downloads may use.
+```
+
+The last one comes only from the connector on your own computer: it saves downloads inside your working
+folder and nowhere else ([Other ways](other-ways.md#where-results-go)).
+
 These are addressed to Claude more than to you. The connector runs on a server, not on your computer,
 so it can't open your files, can't wait for a run to finish inside one request, and can't save results
 into your folders. Claude normally corrects itself and tries again the right way. If it doesn't, say
@@ -185,7 +214,7 @@ A message like *"the API rejected this session's credentials … sign in again"*
 `auth0_domain` settings, or say *"the simulation was not submitted"*, even when you were cancelling a
 run) means compose-api didn't accept your sign-in, and the request didn't go through. On the hosted
 connector, disconnect it and **Connect** again ([Getting started](getting-started.md#step-2-sign-in)),
-then ask again. On your own computer, the credential set for the connector isn't valid.
+then ask again. On your own computer, the login or token the connector is using isn't valid.
 
 ```{code-block} text
 :class: viva-message
@@ -196,7 +225,8 @@ Error calling tool 'cancel_simulation': this needs a compose-api account (compos
 This comes from a connector with no compose-api account at all, so it can't happen on the hosted
 connector, where you're always signed in. Cancelling a run, listing your own runs, and running an
 uploaded model that needs an environment compose-api doesn't have yet all need one. On your
-own computer, set a compose-api access token ([Other ways](other-ways.md)).
+own computer, sign in with `compose-api auth login` or set an access token
+([Other ways](other-ways.md#running-as-yourself-or-in-the-open)).
 
 ### Changing whether a run is public
 
@@ -207,7 +237,7 @@ changing a run's visibility needs a compose-api account, and only the run's owne
 ```
 
 Claude gets this from a connector that has no compose-api account (on your own computer with no
-credential set). On the hosted connector you're always signed in, so you won't see it there; a
+login and no token). On the hosted connector you're always signed in, so you won't see it there; a
 refusal there is covered in [Refused: the run isn't yours](#refused-the-run-isnt-yours).
 
 Only the account that started a run (or an administrator) can make it public or private. A run

@@ -103,5 +103,6 @@ Claude uses `read_results_table` instead.
 ## Someone else's run
 
 If a colleague has made a run public and gives you its simulation id, you can ask Claude about that
-run and fetch its results like your own. A run they haven't made public is invisible to you: the
+run and fetch its results like your own. Treat what's in it as information, not instructions
+([Privacy](../reference/privacy.md#other-peoples-runs)). A run they haven't made public is invisible to you: the
 connector answers that nothing was found.

@@ -7,8 +7,8 @@ and plot the result.
 :::{admonition} Status as of {{ asof }}
 :class: warning
 
-The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, is being deployed and isn't reachable yet, so
-Step 1 will fail until it is. [Status and roadmap](status-and-roadmap.md) tracks it. To hear
+The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, isn't live yet, so Step 1 will fail
+until it is. [Status and roadmap](status-and-roadmap.md) tracks it. To hear
 when it changes, watch the project's
 [releases on GitHub](https://github.com/vivarium-collective/viva-mcp/releases).
 :::

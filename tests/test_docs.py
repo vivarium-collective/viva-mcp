@@ -78,13 +78,17 @@ def _pattern(node: ast.AST) -> re.Pattern[str] | None:
 
 
 def _caller_errors() -> list[re.Pattern[str]]:
-    """The message of every ``raise ToolError(...)`` / ``raise RateLimitError(...)`` with a literal message."""
-    found = []
+    """The message of every ``raise ToolError(...)`` / ``raise RateLimitError(...)`` with a literal message, or
+    with a module-level string constant as the message."""
+    found, names = [], _module_names()
     for node in ast.walk(ast.parse(SERVER_SRC)):
         if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
             func = node.exc.func
             if isinstance(func, ast.Name) and func.id in {"ToolError", "RateLimitError"} and node.exc.args:
-                pattern = _pattern(node.exc.args[0])
+                message = node.exc.args[0]
+                if isinstance(message, ast.Name):
+                    message = names.get(message.id, message)
+                pattern = _pattern(message)
                 if pattern is not None:
                     found.append(pattern)
     return found

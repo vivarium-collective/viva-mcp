@@ -66,17 +66,15 @@ to follow like any other run ([Check on a run](check-on-a-run.md)).
 - **Files on your computer.** The hosted connector can't read files from your computer: it takes the
   composite's text. Submitting a file by its path works only with the connector on your own computer.
 
-Without a compose-api account, for example with the connector on your own computer and no
-credential set ([Other ways to use it](../other-ways.md)), `run_simulation` answers with this, and
-nothing is started:
+With the connector on your own computer and no account
+([Other ways to use it](../other-ways.md)), `run_simulation` doesn't make your composite public by
+accident: it answers with this, and nothing is started:
 
 ```{code-block} text
 :class: viva-message
 
-uploading your own composite needs a compose-api account (connect with your compose-api token). Without one, run a curated public model: search_biosimulations + run_biosimulations_project, or search_biomodels + run_biomodel.
+not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or pass public=True to run in the open on purpose.
 ```
-
-("token" here means your account's sign-in credential.)
 
 ## Your account
 

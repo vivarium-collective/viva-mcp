@@ -91,7 +91,8 @@ compose-api decides who can see a run:
 - A run you start through the connector belongs to your account and is **private**: only you (and
   compose-api's administrators) can see it, unless you ask for it to be public when you start it, or make it public later.
 - A **public** run can be listed by anyone, and anyone can read and download its results. Runs other
-  people made public, and runs started without any account (outside the connector), are public.
+  people made public, and runs started without any account (which the hosted connector never does), are
+  public.
 - Only a public run's results come with a **download link**: a link opened in a browser carries no
   sign-in, so a private run's link wouldn't open.
 
