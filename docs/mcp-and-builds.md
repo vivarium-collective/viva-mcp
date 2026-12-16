@@ -54,7 +54,7 @@ None of them is a build route. The curated runs never infer an environment: neit
 `comparisons.py` nor `compose_api/sedml/` calls `_inferred` or `mash_up_for`.
 
 **So the one way the MCP can start an A or B build is `run_simulation` with no environment named, by a signed-in
-caller.** v0.4.0 signs every hosted caller in, which is what opens it.
+caller.** v0.5.0 signs every hosted caller in, which is what opens it.
 
 ## The policy
 

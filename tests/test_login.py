@@ -194,13 +194,27 @@ async def test_a_profile_that_can_sign_in_is_not_a_stored_login(wire):
     wire.keychain(MemoryCredentialStore())  # nothing stored
     wire.stdio()
     out = await _whoami()
-    await _run()
+    await _run({"public": True})  # anonymous on purpose: without it the run is refused
     [request] = wire.runs()
     assert out["token_source"] == "anonymous"
     assert out["principal"] is None
     assert "compose-api auth login" in out["hint"]
     assert "authorization" not in request.headers
     assert "environment" not in request.url.params  # anonymous local runs stay as they were
+
+
+async def test_a_run_with_no_account_is_refused_before_anything_is_sent_unless_it_opts_in(wire):
+    """Falsifies: the anonymous-run refusal (security audit, step 4) is skipped for a real session that has no
+    stored login: a stdio server with the extra installed and nothing stored would make the run public without
+    the caller asking. The stored-login cases above (``_run()`` with no opt-in) are the other half: a person
+    with a login is not refused."""
+    wire.keychain(MemoryCredentialStore())  # nothing stored
+    wire.stdio()
+    async with Client(server.mcp) as c:
+        with pytest.raises(ToolError, match="ANONYMOUS and its results PUBLIC") as refused:
+            await c.call_tool("run_simulation", {"document": DOC})
+    assert "compose-api auth login" in str(refused.value)  # says how to run as yourself
+    assert wire.runs() == []  # nothing reached compose-api
 
 
 @pytest.mark.parametrize("stdio_login", [True, False], ids=["extra-and-login-stored", "plain-stdio"])
@@ -251,7 +265,7 @@ async def test_without_the_extra_the_server_is_anonymous_and_says_how_to_fix_it(
     monkeypatch.setitem(sys.modules, "compose_api_client.auth.signed_in", None)  # import raises ImportError
     wire.stdio()
     out = await _whoami()
-    await _run()
+    await _run({"public": True})  # anonymous on purpose
     [request] = wire.runs()
     assert out["token_source"] == "anonymous"
     assert "viva-mcp[login]" in out["hint"]
@@ -504,6 +518,6 @@ async def test_a_keychain_that_fails_once_does_not_mark_someone_who_never_had_a_
     async with Client(server.mcp) as c:
         with pytest.raises(ToolError, match="credential store is locked"):
             await c.call_tool("run_simulation", {"document": DOC})
-    await _run()  # unlocked, nothing stored: an anonymous run, as for anyone without a login
+    await _run({"public": True})  # unlocked, nothing stored: an anonymous run (on purpose), as for anyone without a login
     [request] = wire.runs()
     assert "authorization" not in request.headers

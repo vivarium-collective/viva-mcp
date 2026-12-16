@@ -240,7 +240,7 @@ async def test_private_run_results_get_a_note_not_a_dead_link(monkeypatch):
     """Falsifies: fetch_results hands a signed-in caller a download link to their private run.
 
     A browser link carries no sign-in, so compose-api answers it 404 for a private run (every
-    signed-in run unless asked public, v0.4.0). The text inline must still come back."""
+    signed-in run unless asked public, v0.5.0). The text inline must still come back."""
     monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
     async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
         res = (await c.call_tool("fetch_results", {"simulation_id": 6})).data
@@ -532,7 +532,8 @@ async def test_a_signed_in_run_names_its_environment_with_hosted_mode_off(monkey
 
 async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tmp_path):
     """Falsifies: the default environment reaches an anonymous local (stdio) run, which compose-api leaves
-    to infer from the document's classes as before. A local run with an account (a token, or a stored
+    to infer from the document's classes as before. The run is anonymous on purpose (``public=True``: without
+    that the connector refuses it, tests/test_security.py). A local run with an account (a token, or a stored
     ``compose-api auth login``) does name one: tests/test_login.py."""
     monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
     sent = _submits_through_the_real_client(monkeypatch)
@@ -540,7 +541,7 @@ async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tm
     doc.write_text(DOC)
     async with Client(server.mcp) as c:
         with pytest.raises(ToolError, match="probe"):
-            await c.call_tool("run_simulation", {"document_path": str(doc)})
+            await c.call_tool("run_simulation", {"document_path": str(doc), "public": True})
     [request] = sent
     assert "environment" not in request.url.params
 
@@ -677,7 +678,8 @@ async def test_stdio_mode_keeps_local_paths(monkeypatch, tmp_path):
     doc = tmp_path / "model.pbg"
     doc.write_text(DOC)
     async with Client(server.mcp) as c:
-        res = (await c.call_tool("run_simulation", {"document_path": str(doc)})).data
+        # public=True: an anonymous local run is now an explicit choice (step 4), not silent.
+        res = (await c.call_tool("run_simulation", {"document_path": str(doc), "public": True})).data
     assert res["simulation_id"] == 7
     assert _calls("submit")[0][1] == "model.pbg"
 

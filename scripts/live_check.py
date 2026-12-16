@@ -19,7 +19,7 @@ acting as your login). It runs ONE small simulation, tagged `viva-mcp` on compos
 second submission is refused, so nothing runs for it.
 
 Run:   uv run scripts/live_check.py                           # the released viva-mcp[login] on PyPI
-       uv run scripts/live_check.py --package 'viva-mcp[login]==0.4.0'
+       uv run scripts/live_check.py --package 'viva-mcp[login]==<a released version that has the login extra>'
        uv run scripts/live_check.py --package 'viva-mcp[login] @ file:///abs/path/to/checkout'   # a checkout
 """
 
@@ -52,11 +52,20 @@ def state_of(result) -> str:
 
 
 async def run(package: str, url: str, timeout: float) -> int:
+    # The server confines downloads to its workspace (VIVA_MCP_WORKSPACE, else its cwd), so it gets this run's own
+    # temp dir as the workspace: the results land there and are deleted with it, nothing in the checkout.
+    with tempfile.TemporaryDirectory() as workspace:
+        return await round_trip(package, url, timeout, workspace)
+
+
+async def round_trip(package: str, url: str, timeout: float, workspace: str) -> int:
     # The server gets a minimal environment (no COMPOSE_API_TOKEN, no COMPOSE_API_CLI_PROFILE: the stored login is
     # its only credential), plus the network settings a proxy or a TLS-inspecting network needs. Nothing secret.
     network = {k: os.environ[k] for k in NETWORK_ENV if k in os.environ}
     transport = StdioTransport(
-        command="uvx", args=["--from", package, "viva-mcp"], env={**network, "COMPOSE_API_URL": url}
+        command="uvx",
+        args=["--from", package, "viva-mcp"],
+        env={**network, "COMPOSE_API_URL": url, "VIVA_MCP_WORKSPACE": workspace},
     )
     ok = True
     async with Client(transport, timeout=timeout) as c:
@@ -72,34 +81,33 @@ async def run(package: str, url: str, timeout: float) -> int:
         before = {e["name"] for e in (await c.call_tool("list_environments", {})).data["environments"]}
         print(f"    environments before: {len(before)}")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            # (2)+(3) a registry_env composite (pbsim-common's COPASI compliance case), no environment named
-            omex = Path(tmp) / "copasi-phase-cycle.omex"
-            with zipfile.ZipFile(omex, "w") as z:
-                z.write(FIXTURES / "pbsim-common_copasi-phase-cycle_document.pbg", arcname="document.pbg")
-                z.write(FIXTURES / "pbsim-common_copasi-phase-cycle_phase_cycle.sbml", arcname="phase_cycle.sbml")
-            sub = (await c.call_tool("run_simulation", {"document_path": str(omex), "description": "viva-mcp live check"})).data
-            sim = sub["simulation_id"]
-            detail = (await c.call_tool("simulation_detail", {"simulation_id": sim})).data["detail"]
-            env = (detail.get("environment_version") or {}).get("environment")
-            print(f"(2) submitted simulation {sim}: environment {env!r}, visibility {detail.get('visibility')!r}, mine {detail.get('mine')!r}")
-            ok &= env == "registry_env" and detail.get("visibility") == "private" and detail.get("mine") is True
-            if not ok:
-                print(f"    expected registry_env, private, mine; the run's detail has keys {sorted(detail)}")
+        # (2)+(3) a registry_env composite (pbsim-common's COPASI compliance case), no environment named
+        omex = Path(workspace) / "copasi-phase-cycle.omex"
+        with zipfile.ZipFile(omex, "w") as z:
+            z.write(FIXTURES / "pbsim-common_copasi-phase-cycle_document.pbg", arcname="document.pbg")
+            z.write(FIXTURES / "pbsim-common_copasi-phase-cycle_phase_cycle.sbml", arcname="phase_cycle.sbml")
+        sub = (await c.call_tool("run_simulation", {"document_path": str(omex), "description": "viva-mcp live check"})).data
+        sim = sub["simulation_id"]
+        detail = (await c.call_tool("simulation_detail", {"simulation_id": sim})).data["detail"]
+        env = (detail.get("environment_version") or {}).get("environment")
+        print(f"(2) submitted simulation {sim}: environment {env!r}, visibility {detail.get('visibility')!r}, mine {detail.get('mine')!r}")
+        ok &= env == "registry_env" and detail.get("visibility") == "private" and detail.get("mine") is True
+        if not ok:
+            print(f"    expected registry_env, private, mine; the run's detail has keys {sorted(detail)}")
 
-            deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + timeout
+        state = state_of(await c.call_tool("simulation_status", {"simulation_id": sim}))
+        while state not in TERMINAL and time.monotonic() < deadline:
+            await asyncio.sleep(POLL_SECONDS)
             state = state_of(await c.call_tool("simulation_status", {"simulation_id": sim}))
-            while state not in TERMINAL and time.monotonic() < deadline:
-                await asyncio.sleep(POLL_SECONDS)
-                state = state_of(await c.call_tool("simulation_status", {"simulation_id": sim}))
-            print(f"(3) final state: {state}")
-            ok &= state == "completed"
-            if state == "completed":
-                got = (await c.call_tool("fetch_results", {"simulation_id": sim, "dest_dir": str(Path(tmp) / "results")})).data
-                path = Path(got["path"])
-                good = path.is_file() and path.stat().st_size > 0 and zipfile.is_zipfile(path)
-                print(f"    results: {got['bytes']} bytes, a zip archive: {good} ({path.name}, deleted with this run's temp dir)")
-                ok &= good
+        print(f"(3) final state: {state}")
+        ok &= state == "completed"
+        if state == "completed":
+            got = (await c.call_tool("fetch_results", {"simulation_id": sim, "dest_dir": str(Path(workspace) / "results")})).data
+            path = Path(got["path"])
+            good = path.is_file() and path.stat().st_size > 0 and zipfile.is_zipfile(path)
+            print(f"    results: {got['bytes']} bytes, a zip archive: {good} ({path.name}, deleted with this run's temp dir)")
+            ok &= good
 
         # (4) viva-basic-processes classes (in no part of registry_env), no environment named
         try:

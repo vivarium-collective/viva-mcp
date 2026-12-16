@@ -199,6 +199,30 @@ Tiers 1 and 2 forward a caller's bearer header to compose-api as is. That is rig
 deployment, but the MCP specification forbids a public server to do it. A public deployment uses
 tier 3.
 
+## Automation uses its own run-only token — never a person's
+
+Security audit (15 Dec 2026), step 15. Unattended automation — a scheduled job or a
+GitHub bot that runs simulations on its own — is the riskiest pattern when it carries a
+*person's* long-lived login: a stored full-access credential acting with no one approving
+each run. The rule for any viva-mcp automation:
+
+- **Automation authenticates as itself**, with a compose-api token issued for that job —
+  never a real person's token, and never a shared human account.
+- **That token is run-only and short-lived.** It should carry only the run/read scope the
+  job needs (not build or administer) and expire on the order of the job, not forever.
+  Scoped, expiring tokens are a compose-api/Auth0 capability (audit step 7); until they
+  exist, use the narrowest dedicated service account available and rotate it.
+- **A person's login is never stored where automation runs** — not in a CI secret, a cron
+  environment, a GitHub Actions secret, or an image. Put the job's *own* token in that
+  secret instead (tier 2: `COMPOSE_API_TOKEN`, or a static `Authorization` header).
+- Remember that on a hosted deployment `COMPOSE_API_TOKEN` makes *every* tokenless caller
+  act as that account (the server warns at startup), so set it only to an
+  automation/service token and only on a **private** deployment — never on a public one.
+
+This is an operational rule, not something the connector enforces on its own: viva-mcp
+forwards whatever token it is given. The enforcement side — scoped, expiring tokens — lands
+with the compose-api/Auth0 work in audit step 7.
+
 ## Health & observability
 
 - The MCP endpoint is at `/mcp`; a TCP/HTTP liveness check on the listen port is
@@ -210,15 +234,17 @@ tier 3.
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.4.0**
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.5.0**
 (0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
-fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: sign-in
-with a compose-api account and the `viva-mcp-user` role, `VIVA_MCP_AUTH` required over HTTP,
-run visibility (`visibility=`, `change_simulation_visibility`), download links for public
-runs only, an access log without query strings, where sign-in callbacks carry their code,
-compose-api's reason for a refusal (such as a 404 or 409) passed on to the caller, and a caller
-without an account told it needs one).
+fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: connector
+security hardening — refuse silent anonymous local runs, confine stdio downloads to the workspace,
+tag run results as untrusted data; 0.5.0: sign-in with a compose-api account and the
+`viva-mcp-user` role, `VIVA_MCP_AUTH` required over HTTP, over stdio the stored
+`compose-api auth login` (`viva-mcp[login]`), run visibility (`visibility=`,
+`change_simulation_visibility`), download links for public runs only, an access log without
+query strings, where sign-in callbacks carry their code, compose-api's reason for a refusal
+(such as a 404 or 409) passed on to the caller, and a caller without an account told it needs one).
 
 ## Listing it
 
