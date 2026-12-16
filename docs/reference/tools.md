@@ -249,7 +249,7 @@ You can give
 : The simulation id, or ask for the example; optionally which field, and at most how many frames.
 
 Ask
-: *"Show run 14390's field as a movie."* or *"Show me the example field movie."*
+: *"Show that run's field as a movie."* or *"Show me the example field movie."*
 
 Good to know
 : Only lattice fields can be played so far. The player shows only in Claude apps that display

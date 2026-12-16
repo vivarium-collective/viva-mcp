@@ -52,8 +52,9 @@ claude mcp get viva-mcp-login
 ```
 
 You should see `Added stdio MCP server viva-mcp-login`, then `Status: ✔ Connected` (or `Not checked`,
-which step 4 settles). The name `viva-mcp-login` keeps it apart from the `viva-mcp` that the `viva`
-plugin adds.
+which step 4 settles). This adds the connector, signed in as you, to **every folder on your computer**
+until you remove it ([Clean up](#clean-up)). The name `viva-mcp-login` keeps it apart from the `viva-mcp`
+that the `viva` plugin adds.
 
 ## 3. Get the workspace and build the simulation file
 
@@ -167,9 +168,8 @@ from the workspace. Use a second, untouched copy of the workspace for it.
 :class: warning
 
 If you already have the `viva` plugin, the second command also updates it for every folder on your
-computer, and clean-up doesn't undo that. The newer plugin uses your compose-api sign-in (older ones
-did not), so Claude can act on compose-api as you in your other projects too. If you don't want that,
-build the file as in step 3.
+computer and, unlike step 2's connector, clean-up doesn't undo that. The newer plugin uses your
+compose-api sign-in (older ones did not). If you don't want that, build the file as in step 3.
 :::
 
 ```bash
@@ -199,20 +199,33 @@ cp ~/viva-mcp-guide/biogears-plugin/.pbg/exports/biogears_hemorrhage.pbg ~/viva-
 |---|---|
 | `token_source` is `anonymous` | There is no saved sign-in. Do step 1 again, then restart Claude Code. |
 | `token_source` is `env` | `COMPOSE_API_TOKEN` is set. Quit Claude Code, `unset` it, and start again. |
-| "not signed in … this run would be ANONYMOUS" | The same cause. Nothing was submitted. Don't ask for a public run. |
+| "not signed in … this run would be ANONYMOUS" | There is no saved sign-in (first row). Nothing was submitted. Do step 1 again and restart Claude Code. Don't ask for a public run. |
 | The numbers command says no matches | Claude Code wasn't started in the workspace folder. Restart it there and download again. |
-| `health_error` or `principal_error` | compose-api couldn't be reached. Check that `https://compose.cam.uchc.edu/docs` opens. |
+| `health_error` | compose-api couldn't be reached. Check that `https://compose.cam.uchc.edu/docs` opens. |
+| `principal_error`, but health is fine | compose-api didn't accept or couldn't confirm your sign-in. Do step 1 again and restart Claude Code. |
 
 Still stuck? Open an [issue](https://github.com/vivarium-collective/viva-mcp/issues). Issues are
 public: leave out your account ID, tokens and anything from your runs that isn't yours to share.
 
 ## Clean up
 
-Copy any results you want to keep, then remove the connector (and, if you added it, the plugin from
-the second folder), sign out if you weren't signed in before, and delete `~/viva-mcp-guide`.
+Copy any results you want to keep. Then remove the connector:
 
 ```bash
 claude mcp remove --scope user viva-mcp-login
-cd ~/viva-mcp-guide/biogears-plugin && claude plugin uninstall viva@viva-superpowers --scope local
+```
+
+If you added the plugin, remove it and its catalog from the second folder. A `viva` plugin you had
+before stays installed:
+
+```bash
+cd ~/viva-mcp-guide/biogears-plugin && claude plugin uninstall viva@viva-superpowers --scope local && claude plugin marketplace remove viva-superpowers --scope local
+```
+
+**Only if you weren't signed in to compose-api before**, sign out:
+
+```bash
 uvx --from 'compose-api-client[cli]>=0.7.125,<0.8' compose-api auth logout
 ```
+
+Then delete `~/viva-mcp-guide`.
