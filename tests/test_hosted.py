@@ -203,6 +203,15 @@ async def test_hosted_fetch_results_inline_and_never_writes(monkeypatch):
     assert "hint" not in res  # no truncated table, so no pointer to read_results_table
 
 
+async def test_hosted_fetch_results_tags_its_content_as_data(monkeypatch):
+    """Falsifies: the text a hosted server returns inline from a run's results archive (a run author's files) goes
+    back without the ``_notice`` that marks it untrusted data."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_results", {"simulation_id": 5})).data
+    assert res["_notice"] == server._DATA_NOTICE
+
+
 async def test_fetch_results_inlines_smallest_first_and_picks_named_files(monkeypatch):
     """Falsifies: one large file crowds every other file out of the inline budget, or a caller
     cannot ask for a particular file."""
