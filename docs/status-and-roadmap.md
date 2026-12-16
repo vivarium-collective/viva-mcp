@@ -7,7 +7,8 @@ changes, watch the project's [releases on GitHub](https://github.com/vivarium-co
 
 | | What | Status |
 |---|---|---|
-| **The address**, `https://mcp.compose.cam.uchc.edu/mcp` | Not live yet. It will run next to compose-api at UConn Health, with its own name and certificate. Until it does, nothing below can be used from Claude | {bdg-warning}`In progress` |
+| **The address**, `https://mcp.compose.cam.uchc.edu/mcp` | Not live yet. It will run next to compose-api at UConn Health, with its own name and certificate. Until it does, the hosted connector can't be added to claude.ai; from Claude Code you can run viva-mcp on your own computer | {bdg-warning}`In progress` |
+| Use from Claude Code on your own computer, signed in with your compose-api login | [Run from Claude Code](guides/claude-code.md). New, and subject to change | {bdg-success}`Built` |
 | Sign in with your compose-api account | Your runs private unless you make them public; your own composites; cancel your runs. Open to accounts given access during the trial | {bdg-success}`Built` |
 | Search BioModels and BioSimulations | `search_biomodels`, `search_biosimulations` | {bdg-success}`Built` |
 | Run published models | `run_biomodel`, `run_biosimulations_project` | {bdg-success}`Built` |

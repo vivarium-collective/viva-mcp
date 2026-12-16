@@ -19,6 +19,8 @@ terminal; the setup details are in the project's
 
 ## Claude Code
 
+For a worked example, signed in as yourself, see [Run from Claude Code](guides/claude-code.md).
+
 In a terminal, with [uv](https://docs.astral.sh/uv/) installed, first sign in once. This opens a browser
 and saves your login in your computer's keychain:
 

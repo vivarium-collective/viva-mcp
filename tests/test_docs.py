@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import re
 import runpy
+import tomllib
 from pathlib import Path
 
 from fastmcp import FastMCP
@@ -232,3 +233,11 @@ def test_quoted_document_limit_is_production_value():
     # The size-limit message is quoted inside a code block, where substitutions don't render.
     quoted = re.findall(r"larger than this server accepts \((\d+) bytes\)", "\n".join(_doc_messages()))
     assert quoted and all(int(q) == _limit("VIVA_MCP_MAX_DOCUMENT_BYTES") for q in quoted)
+
+
+def test_the_claude_code_page_pins_the_release_it_describes():
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    page = (DOCS / "guides" / "claude-code.md").read_text(encoding="utf-8")
+    pins = re.findall(r"viva-mcp\[login\]==([0-9]+\.[0-9]+\.[0-9]+)", page)
+    assert pins and set(pins) == {version}
+    assert f"viva-mcp {version}" in page

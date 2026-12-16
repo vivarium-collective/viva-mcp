@@ -16,9 +16,16 @@ Claude finds the model, starts the runs, checks on them, and tells you what they
 :class: warning
 
 The connector's address, `https://mcp.compose.cam.uchc.edu/mcp`, **isn't live yet**, so you can't add the
-connector to Claude today. Everything marked "Built" below should work once the
+hosted connector today. Everything marked "Built" below should work once the
 address is live and sign-in is set up; sign-in hasn't been tried against the real service yet. Use starts as a **trial**: you sign in with a compose-api account that has been given
 access to the connector. [Status and roadmap](status-and-roadmap.md) tracks it.
+:::
+
+:::{admonition} Using Claude Code?
+:class: tip
+
+You can run simulations from it today, on your own computer:
+[Run from Claude Code](guides/claude-code.md). That page is subject to change.
 :::
 
 ## What it does
@@ -91,6 +98,7 @@ guides/run-a-published-model
 guides/read-results
 guides/check-on-a-run
 guides/your-own-model
+guides/claude-code
 ```
 
 ```{toctree}
