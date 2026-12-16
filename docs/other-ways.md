@@ -53,10 +53,12 @@ nobody. Without an account:
   itself. If your work is unpublished, say that it must not run without your account, and don't let
   Claude use the run tools without your approval.
 
-If a login ends (it expired and couldn't be renewed, or you signed out) while the connector is running,
-nothing runs until you sign in again or restart it. From version 0.5.1 the connector remembers this after a restart too, so a published model isn't sent without your account, and so public, unless the
-request says it may be (Claude is told to ask you first). A computer where you have never signed in or out
-still runs published models without an account. Before running anything you want private, ask Claude to
+If a login the running connector has already used ends (it expired and couldn't be renewed, or you
+signed out), nothing runs until you sign in again or restart it. From version 0.5.1 the connector also
+remembers a login that ended before that, after a restart for example, so a published model isn't sent
+without your account, and so public, unless the request says it may be (Claude is told to ask you
+first). A computer where you have never tried to sign in or out still runs published models without an
+account. Before running anything you want private, ask Claude to
 check who you are (`whoami` should report `token_source: login`)
 ([Troubleshooting](troubleshooting.md#your-login-on-your-own-computer)).
 
