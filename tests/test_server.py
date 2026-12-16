@@ -75,6 +75,8 @@ def test_id_of_reads_compose_api_simulation_database_id():
 class _FakeSession:
     """Context-manager stand-in for ComposeSession."""
 
+    tokens = None  # like ComposeSession.tokens: None means no credential source (anonymous)
+
     def __enter__(self):
         return self
 
@@ -132,6 +134,7 @@ async def test_all_expected_tools_registered():
         "read_results_table",
         "list_simulations",
         "cancel_simulation",
+        "change_simulation_visibility",
         # P2
         "simulation_detail",
         "simulation_events",
@@ -211,7 +214,7 @@ async def test_simulation_status_tool():
 
 @pytest.mark.asyncio
 async def test_run_simulation_missing_document_errors():
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="document not found"):  # not the anonymous-run refusal, which is a different error
         await _call("run_simulation", {"document_path": "/no/such/file.json"})
 
 
@@ -306,17 +309,21 @@ def test_main_defaults_to_stdio(monkeypatch):
 
 def test_main_http_transport_from_flags(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.delenv("VIVA_MCP_TRANSPORT", raising=False)
     monkeypatch.setattr(
         "sys.argv",
         ["viva-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "9000", "--path", "/x"],
     )
     server.main()
+    middleware = calls["kw"].pop("middleware")
     assert calls["kw"] == {"transport": "http", "host": "0.0.0.0", "port": 9000, "path": "/x"}
+    assert [m.cls for m in middleware] == [server._BearerOnly]  # no sign-in: the header check is on
 
 
 def test_main_http_transport_from_env(monkeypatch):
     calls = _record_run(monkeypatch)
+    monkeypatch.setenv("VIVA_MCP_AUTH", "none")
     monkeypatch.setenv("VIVA_MCP_TRANSPORT", "http")
     monkeypatch.setenv("VIVA_MCP_PORT", "7070")
     monkeypatch.setattr("sys.argv", ["viva-mcp"])
@@ -348,9 +355,26 @@ def test_token_from_request_strips_bearer(monkeypatch):
     assert server._token_from_request() == "abc.def"
 
 
-def test_token_from_request_accepts_raw_token(monkeypatch):
-    _patch_headers(monkeypatch, {"authorization": "rawtoken123"})
-    assert server._token_from_request() == "rawtoken123"
+@pytest.mark.parametrize("header", [
+    "rawtoken123",  # no scheme
+    "Basic dXNlcjpwYXNz",  # another kind of credential
+    "Bearer",  # no token
+    "Bearer a b",  # two tokens
+    "Bearer abc,def",  # a character a bearer token can't hold
+    "Bearer " + "a" * (server.MAX_BEARER_LENGTH + 1),  # too long
+    "Bearer abc\xa0",  # whitespace that isn't HTTP's (a server passes latin-1 bytes through)
+    "\x85Bearer abc",
+])
+def test_token_from_request_takes_only_a_bearer_token(monkeypatch, header):
+    """Falsifies: something other than one well-formed bearer token is sent on to compose-api."""
+    _patch_headers(monkeypatch, {"authorization": header})
+    assert server._token_from_request() is None
+
+
+def test_bearer_scheme_is_case_insensitive_and_any_length_up_to_the_cap(monkeypatch):
+    longest = "a" * server.MAX_BEARER_LENGTH
+    _patch_headers(monkeypatch, {"authorization": f"bearer  {longest}"})
+    assert server._token_from_request() == longest
 
 
 def _record_session_token(monkeypatch):

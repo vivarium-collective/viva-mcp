@@ -14,12 +14,13 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
-| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. Detached by default; locally `wait=True` blocks | `submit` / `wait` |
+| `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (default `registry_env` for a run with an account). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
-| `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline with a download link (hosted) | `download` / `results` |
+| `fetch_results` | A finished run's results: written to a local file (stdio), or returned inline (hosted), with a download link when the run is public | `download` / `results` |
 | `read_results_table` | One results CSV's numbers, reduced to fit one answer (constant columns set aside, rows evenly thinned) with each column's range from every row: for plotting and summarizing | `results` |
 | `list_simulations` | Recent runs (filter by status / only yours) | `simulations` |
 | `cancel_simulation` | Cancel a running simulation | `cancel_simulation` |
+| `change_simulation_visibility` | Make one of your runs `public` or `private` (signed in; its owner only) | `change_simulation_visibility` |
 
 Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)` (and `read_results_table(id)` for a table's numbers). Call `orient` for this flow and the full tool map.
 
@@ -35,8 +36,9 @@ viva-mcp is the **hosted** counterpart to the local **viva-local** connector (vi
 | `run_biomodel` | Run a BioModels model with one or more SED-ML solvers and compare them; returns `simulation_ids` | `run_biomodel` |
 
 These run published models with the SED-ML solvers (copasi, tellurium, vcell). Your own
-composites (`run_simulation`) can use any public, registered process class (`catalog`),
-including the viva workspaces registered on compose-api.
+composites (`run_simulation`) can use the process classes of any environment compose-api
+already has (`list_environments`), including the viva workspaces that are in one. A registry
+entry no environment holds (`catalog` lists those too) can't be run through a hosted server.
 
 ### Observability, datasets, and registry
 
@@ -46,7 +48,7 @@ including the viva workspaces registered on compose-api.
 | `simulation_events` | A page of a run's events (filter by level/name; paged) | `events` |
 | `simulation_trace` | A run's execution trace as a tree of spans | `trace` |
 | `list_datasets` | Data files a run (or the caller) advertised | `datasets` |
-| `fetch_dataset` | One dataset file: written locally (stdio), or returned inline with a download link (hosted) | `download_dataset` / `dataset_content` |
+| `fetch_dataset` | One dataset file: written locally (stdio), or returned inline (hosted), with a download link when its run is public | `download_dataset` / `dataset_content` |
 | `catalog` | The registry — entries, curation level, providing environments | `catalog` |
 | `list_environments` | The environments documents run in | `environments` |
 | `list_steps` | Registered process-bigraph Steps (the `/core` steps) | `steps` |
@@ -108,13 +110,42 @@ claude mcp add viva-mcp -- viva-mcp
   marketplace →** `vivarium-collective/viva-superpowers`; Claude Code:
   `/plugin install viva@viva-superpowers`.
 - **Hosted connector (claude.ai, any device):** once the hosted endpoint is live,
-  [add it to Claude in one click](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Vivarium%20%28viva-mcp%29&connectorUrl=https%3A%2F%2Fcompose.cam.uchc.edu%2Fmcp)
-  (Settings → Connectors → Add custom connector, URL `https://compose.cam.uchc.edu/mcp`).
+  [add it to Claude in one click](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Vivarium%20%28viva-mcp%29&connectorUrl=https%3A%2F%2Fmcp.compose.cam.uchc.edu%2Fmcp)
+  (Settings → Connectors → Add custom connector, URL `https://mcp.compose.cam.uchc.edu/mcp`), then
+  sign in with your compose-api account. During the trial only holders of the `viva-mcp-user`
+  role get in.
   After the directory listing is approved, link its listing page here instead.
 - Try: *"Run BioModels BIOMD0000000012 and plot the three proteins."*
 
 Every tool carries MCP annotations: discovery and status tools are `readOnlyHint`,
-`run_*` create runs (public when anonymous), and `cancel_simulation` is destructive.
+`run_*` create runs (public when anonymous; a signed-in caller's are private unless
+`visibility="public"`), and `cancel_simulation` and `change_simulation_visibility` are destructive.
+
+### Run as your own compose-api account (Claude Code, local)
+
+Over stdio the connector can act as **you**, with the sign-in the compose-api CLI already stores for your
+machine: your runs are private, tracked on compose-api under your account, and every run names an existing
+environment (`registry_env` unless you name another), so the MCP never builds one. One-time setup:
+
+```bash
+# 1. Sign in once (opens a browser; the login goes in your OS keychain, shared by every compose-api program)
+uvx --from 'compose-api-client[cli]' compose-api auth login
+uvx --from 'compose-api-client[cli]' compose-api auth status      # shows the stored login
+
+# 2. Add the connector (user scope, so every Claude Code session has it); `[login]` is what lets it use the login
+claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.5.0' viva-mcp
+```
+
+Then in a Claude Code session, `whoami` should report `token_source: login`, and `orient` explains the rest.
+`uv run scripts/live_check.py --package 'viva-mcp[login]==0.5.0'` runs the whole round trip against the real compose-api (whoami, a run in
+`registry_env`, polling, downloading the results, and the refusal of a composite outside it); run it once
+after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
+compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
+one, `https://compose.cam.uchc.edu` by default), and never over HTTP. `whoami` says why a server is anonymous
+(`hint`): the extra missing, or no login stored. A keychain that cannot be read is an error, never an anonymous run; so is a login that ends while the server is running (it expired and could not be renewed, or you signed out): runs stop with "run `compose-api auth login`" until you sign in again, instead of being quietly made public. A server that starts with no login stored cannot tell that from never having had one and is anonymous: `run_simulation` is then refused unless you pass `public=True` (the curated `run_biomodel` / `run_biosimulations_project` still go out anonymously and are public), so check that `whoami` says `token_source: login` before you run anything. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
+
+The `viva` plugin's bundled `viva-mcp` entry is anonymous and, from the plugin's own pin, older; if both are
+enabled their tools share names, so use one.
 
 ### Using viva in a Claude cloud session
 
@@ -131,25 +162,35 @@ For remote MCP clients that connect over a fixed URL (e.g. **claude.ai Chat**), 
 the same server over streamable-HTTP instead of stdio:
 
 ```bash
-viva-mcp --transport http --host 0.0.0.0 --port 8000   # serves at http://<host>:8000/mcp
+VIVA_MCP_AUTH=none viva-mcp --transport http --port 8000   # serves at http://127.0.0.1:8000/mcp
 ```
+
+Over HTTP the server will not start until `VIVA_MCP_AUTH` says who may call it:
+
+- **`auth0`**: every caller signs in with a compose-api account and must hold the
+  `viva-mcp-user` role. viva-mcp calls compose-api with a token it obtained for that caller and
+  never forwards the caller's own. This is how production runs: [`deploy/OAUTH.md`](deploy/OAUTH.md).
+- **`none`**: no sign-in. Anyone who can reach the server may call it, and a client's own
+  `Authorization: Bearer <token>` header is forwarded to compose-api as is. Private deployments only.
 
 All of these are also environment variables (`VIVA_MCP_TRANSPORT`, `VIVA_MCP_HOST`,
 `VIVA_MCP_PORT` — `PORT` is honored too — and `VIVA_MCP_PATH`), so a container just
-sets `VIVA_MCP_TRANSPORT=http`. Over the HTTP transports auth is **per-request**:
-each client's own `Authorization: Bearer <token>` header identifies it to
-compose-api, so one hosted instance serves many users. With no such header the
-server falls back to `COMPOSE_API_TOKEN` from the environment (the stdio /
-single-identity path), else anonymous public runs.
+sets `VIVA_MCP_TRANSPORT=http`. Auth is **per-request**: with sign-in, each caller acts as their
+own compose-api account; with `none`, as the account of the bearer token they send, else
+`COMPOSE_API_TOKEN` from the environment, else anonymously (public runs).
 
 Served over HTTP the server is **hosted** (`VIVA_MCP_HOSTED`, on by default for the HTTP
 transports). A hosted server shares no filesystem with its callers, so:
 
 - `run_simulation` takes the composite's text (`document`); `document_path` and `wait=True`
-  are refused, and `fetch_results` / `fetch_dataset` return content inline plus a download
-  link instead of writing files.
-- **Anonymous callers** can browse and run curated public models; uploading your own composite
-  needs a compose-api account (a bearer token).
+  are refused, and `fetch_results` / `fetch_dataset` return content inline instead of writing
+  files, plus a download link when the run is public (a browser link carries no sign-in).
+- `run_simulation` always names an environment: `registry_env` (the BioSimulators adapters)
+  unless the caller names another (so does any local run with an account, stdio included). A run that named none would have compose-api infer one,
+  and for a signed-in caller make and build a new one; the hosted server never makes a new
+  environment or version ([docs/mcp-and-builds.md](docs/mcp-and-builds.md)).
+- **Anonymous callers** (`VIVA_MCP_AUTH=none` only) can browse and run curated public models;
+  uploading your own composite needs a compose-api account (a bearer token).
 - Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
   accepted gets its own), a server-wide **run budget** counted in compose-api runs, and a
   **kill switch** for runs; catalog answers are cached for anonymous callers. Every run is
@@ -157,9 +198,9 @@ transports). A hosted server shares no filesystem with its callers, so:
 
 Run **locally** (stdio) the connector adds two safeguards (security audit, 15 Dec 2026):
 
-- **No accidentally-public runs.** With no sign-in (`COMPOSE_API_TOKEN`), `run_simulation` refuses —
-  an anonymous run's results are public — unless you opt in with `public=True` (or set
-  `VIVA_MCP_ALLOW_ANONYMOUS`). Curated public models (`run_biomodel` / `run_biosimulations_project`)
+- **No accidentally-public runs.** With no account (no `COMPOSE_API_TOKEN` and no stored
+  `compose-api auth login`), `run_simulation` refuses — an anonymous run's results are public —
+  unless you opt in with `public=True` (or set `VIVA_MCP_ALLOW_ANONYMOUS`). Curated public models (`run_biomodel` / `run_biosimulations_project`)
   are public by design and need no opt-in.
 - **Downloads stay in the workspace.** `fetch_results` / `fetch_dataset` write under
   `VIVA_MCP_WORKSPACE` (the current directory by default), never a system temp dir, and refuse a
@@ -176,11 +217,12 @@ Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
 | Variable | Default | Meaning |
 |---|---|---|
 | `COMPOSE_API_URL` | `https://compose.cam.uchc.edu` | compose-api base URL (point at a local instance for dev) |
-| `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** — anonymous runs are public. Ignored for a request that carries its own `Authorization` header. |
+| `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** (anonymous runs are public) or, over stdio with `viva-mcp[login]`, as the stored `compose-api auth login`. Ignored for a request that carries its own `Authorization` header; refused with sign-in. |
+| `VIVA_MCP_AUTH` | *(required over HTTP)* | `auth0` (callers sign in, [`deploy/OAUTH.md`](deploy/OAUTH.md)) or `none` (private deployments; a caller's `Authorization: Bearer <token>` is sent on as is, anything else is refused with 400). |
 | `VIVA_MCP_WORKSPACE` | *(cwd)* | Directory local (stdio) downloads are confined to; a `dest_dir` outside it is refused. |
-| `VIVA_MCP_ALLOW_ANONYMOUS` | `false` | Permit anonymous (public) `run_simulation` locally without the per-call `public=True` opt-in. |
+| `VIVA_MCP_ALLOW_ANONYMOUS` | `false` | Permit anonymous (public) `run_simulation` locally without the per-call `public=True` opt-in. Not needed with an account: a sign-in, `COMPOSE_API_TOKEN` or a stored `compose-api auth login`. |
 
-Token precedence per call: a client's `Authorization: Bearer <token>` on the incoming HTTP request (hosted multi-user), else `COMPOSE_API_TOKEN` from the environment (stdio / local), else anonymous (public runs). To run as yourself locally, obtain a token via the compose-api CLI (`compose-api auth login`, then an automation token) and set `COMPOSE_API_TOKEN`. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
+Token precedence per call: with sign-in, the signed-in caller's; otherwise a client's `Authorization: Bearer <token>` on the incoming HTTP request, else `COMPOSE_API_TOKEN` from the environment (stdio / local), else, over stdio with the `viva-mcp[login]` extra, the login the compose-api CLI stored (`compose-api auth login`, see above), else anonymous (public runs). `COMPOSE_API_TOKEN` is for a service token; for yourself, prefer the login. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
 
 ## Develop
 
@@ -194,21 +236,33 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 23 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 24 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
-ships its Kubernetes manifests ([`deploy/kustomize/`](deploy/kustomize)), to be served at
-`https://compose.cam.uchc.edu/mcp`, next to compose-api. 0.3.0 adds `orient`, stops hosted
+ships its Kubernetes manifests ([`deploy/kustomize/`](deploy/kustomize)), to run next to
+compose-api. 0.3.0 adds `orient`, stops hosted
 logs from recording the addresses of compose-api requests (which carry search words and ids),
 adds `read_results_table`, so a results table too large to pass whole still reaches the chat,
-and adds the `visualize_run` MCP Apps prototype and tool annotations. Next: per-user sign-in with
-compose-api accounts ([`deploy/OAUTH.md`](deploy/OAUTH.md)).
+and adds the `visualize_run` MCP Apps prototype and tool annotations.
+0.4.0 hardens the local connector: no silent anonymous runs, downloads confined to the workspace, and run-author
+content in results tagged as untrusted data.
+0.5.0 adds sign-in with compose-api accounts, limited to the `viva-mcp-user` role, served at
+`https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)). A signed-in
+caller's runs are private unless a `run_*` call passes `visibility="public"`
+(`change_simulation_visibility` changes it later), and only a public run's results get a
+download link. The access log keeps each request's path, not its query string, where the
+sign-in callback carries its authorization code. compose-api's reason for a refusal (such as a
+404 or 409: which run; why it can't be cancelled or changed) is passed on to the caller, and a
+caller without an account is told it needs one.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an
-> external model file needs an `.omex` bundle instead (local only). The environment is
-> inferred from the document's process classes; `list_environments` shows the choices.
+> external model file needs an `.omex` bundle instead (local only). `environment` names the
+> environment to run in (`list_environments` shows the choices). With none named, a run with an
+> account (a hosted server, sign-in, a token or a stored login) uses `registry_env`; an
+> anonymous local run (`public=True`) leaves it to compose-api, which infers it from the
+> document's process classes.
 
 ## License
 

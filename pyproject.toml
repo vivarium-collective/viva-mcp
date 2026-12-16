@@ -1,6 +1,6 @@
 [project]
 name = "viva-mcp"
-version = "0.4.0"
+version = "0.5.0"
 description = "Multiscale biology simulation for Claude: run SBML/BioModels, process-bigraph composites, and cell/spatial models over MCP (fronts the compose-api service)."
 license = "Apache-2.0"
 readme = "README.md"
@@ -21,7 +21,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+# Over stdio, act as the person who ran `compose-api auth login` (the client's own sign-in: keyring, authlib).
+login = ["compose-api-client[auth]>=0.7.125,<0.8"]
+# dev carries the same extra, so `uv run --extra dev pytest` (CI, release.yml) always runs the login tests.
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "compose-api-client[auth]>=0.7.125,<0.8"]
 
 [project.scripts]
 viva-mcp = "viva_mcp.server:main"
