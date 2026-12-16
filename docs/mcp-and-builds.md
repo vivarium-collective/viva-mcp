@@ -9,11 +9,11 @@ production), compose-api-client 0.7.126 (viva-mcp's installed client), and produ
 The hosted MCP runs **JSON composites (parameters and wiring) of processes that an existing environment
 already provides**, plus the curated BioModels/BioSimulations runs. It never creates or builds an environment.
 New code (student and builder versions, user builds, mash-ups of new entry sets) reaches compose-api through
-the workbench and compose-api's own paths, under the secure design Jim, Novrus and Alex are working on, not
+the workbench and compose-api's own paths, under a separate secure-build design, not
 through the MCP.
 
-This is Eran's scope (2026-12-14: "just get pre-built environments with several available Processes and adapters …
-just JSON configs that have parameters and wiring") and Jim's direction (no remote builds through the MCP).
+This is the project's agreed scope (2026-12-14): prebuilt environments, JSON configurations with
+parameters and wiring, and no remote builds through the MCP.
 
 "The BioSimulators/CRBM bundle" is compose-api's shared environment `registry_env` (`SERVICE_BUNDLE`,
 `compose_api/registry/manifest.py:37`). In production it holds:
@@ -43,7 +43,7 @@ The word covers three different things, and only the first two are in question h
 |---|---|---|---|---|
 | `POST /simulation/run` with no environment named: `_inferred` makes a mash-up (`simulation.py:252`) and builds it in the background (`:256`) | A | any **signed-in** caller; anonymous gets 401 "sign in to have one made" (`:246`) | `submit()` without `environment` | **yes**: `run_simulation`, whenever the caller is signed in (v0.5.0 sign-in, or a forwarded bearer token with `VIVA_MCP_AUTH=none`) |
 | `POST /registry/environments/{name}/versions` (`registry.py:505`) | A, or B for a user version | environment administrator; builder role (`environment_builder_role`) for an environment with `user_builds` (`_may_make_versions`, `:466`) | `create_environment_version()` | no |
-| `POST /registry/mash-ups/versions` (`registry.py:684`) | A (administrator: "built here, from code no one has reviewed, as root in the privileged build pod"), B (builder: built on GitHub, pulled) | environment administrator, or builder (`_may_make_mash_up_versions`, `:652`) | not in 0.7.126 | no |
+| `POST /registry/mash-ups/versions` (`registry.py:684`) | A (administrator: built by compose-api itself from unreviewed commits), B (builder: built on GitHub, pulled) | environment administrator, or builder (`_may_make_mash_up_versions`, `:652`) | not in 0.7.126 | no |
 | `POST /builder/report` (`builder.py:163`) | B (pulls a builder run's image) | only a trusted job of the approved builder workflow (`_trusted_job`, `:37`), not a user | none | no |
 | a run's preparation: `ensure_image` (`submission_worker.py:318` → `handlers.py:180`; build fallback `:267`; a builder version's image is pull-only, `:263`) | C | every run, anonymous curated runs included | `submit()`, `run_biomodel()`, `run_biosimulations_project()` | yes, as every run does |
 | `POST /registry/environments/{name}/build` (`registry.py:301`), `POST /registry/simulators/{id}/build` (`:970`) | C | anyone who may submit a run ("a run of the environment would start it") | `build_environment()`, `build_simulator()` | no |
@@ -60,7 +60,7 @@ caller.** v0.5.0 signs every hosted caller in, which is what opens it.
 
 | Kind | Through the MCP | Why |
 |---|---|---|
-| A, new environment | **never** | out of Eran's scope and Jim's direction; on the hosted server viva-mcp holds the caller's upstream token (OAuth proxy), so the MCP would be the only way that caller could start one |
+| A, new environment | **never** | outside the agreed scope; on the hosted server viva-mcp holds the caller's upstream token (OAuth proxy), so the MCP would be the only way that caller could start one |
 | B, builder or user version | **never** | already unreachable (builder and administrator roles, no viva-mcp tool); keep it so |
 | C, existing image made ready | allowed | the same definition, pulled first; every run (anonymous curated ones included) already does it, and no tool can avoid it short of refusing to run |
 
@@ -74,12 +74,11 @@ stored (`_hosted() or _signed_in()` or the session that submits carries a creden
 
 A local anonymous run is left as it was: compose-api infers its environment from the document's classes, and it
 makes and builds one only for a signed-in caller. A local run with an account is not: it names `registry_env` like
-any other, so the MCP cannot be used to start a build that the compose-api CLI could (Eran's scope: prebuilt
-environments only).
+any other, so the MCP cannot be used to start a build that the compose-api CLI could (the agreed scope: prebuilt environments only).
 
-What would have to be true before the MCP ever exposed a build of kind A or B (owner: Alex, with Jim and Novrus):
+What would have to be true before the MCP ever exposed a build of kind A or B:
 the secure remote-build design (sandboxing, who may build, what is reviewed, a quota) is done and running for the
-workbench, and Eran and Jim agree the MCP should have it.
+workbench, and the project's owners agree the MCP should have it.
 
 ## Edge cases
 
@@ -121,5 +120,4 @@ workbench, and Eran and Jim agree the MCP should have it.
    refused. That is the scope, but `catalog` still lists them beside the runnable ones.
 4. **Picking the environment.** With the default named, a composite of a mash-up's processes needs that mash-up's
    name (`mash-…`). compose-api could offer inference that never makes a new environment (a submit option). That
-   would end the picking, but it is a compose-api change, and Alex chose not to depend on one for now
-   (2026-12-14).
+   would end the picking, but it is a compose-api change, and viva-mcp doesn't depend on one for now (2026-12-14).

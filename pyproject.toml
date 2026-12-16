@@ -26,6 +26,17 @@ login = ["compose-api-client[auth]>=0.7.125,<0.8"]
 # dev carries the same extra, so `uv run --extra dev pytest` (CI, release.yml) always runs the login tests.
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "compose-api-client[auth]>=0.7.125,<0.8"]
 
+# The user guide (docs/, Sphinx + MyST). A dependency group, not an extra, so it is not package
+# metadata: `pip install viva-mcp` is unaffected. Build: uv run --only-group docs sphinx-build ...
+[dependency-groups]
+docs = [
+    "myst-parser>=4",
+    "pydata-sphinx-theme>=0.16",
+    "sphinx>=8",
+    "sphinx-copybutton>=0.5.2",
+    "sphinx-design>=0.7.0",
+]
+
 [project.scripts]
 viva-mcp = "viva_mcp.server:main"
 

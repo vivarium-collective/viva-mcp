@@ -1,0 +1,2 @@
+/* Quoted connector messages (code-block :class: viva-message) are prose for a reader: wrap them, don't scroll. */
+.viva-message pre { white-space: pre-wrap; overflow-wrap: anywhere; }

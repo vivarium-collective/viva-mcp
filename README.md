@@ -4,6 +4,8 @@
 
 An **MCP server that fronts [compose-api](https://github.com/biosimulations/compose-api)** — the hosted cosimulation service for reproducible biological workflows. It exposes compose-api's run / status / fetch / catalog surface as MCP tools, so **any MCP client — a chat session, Claude Science, or Claude Code — can run process-bigraph composites without a local Workbench server.**
 
+**Using it from Claude Science?** The user guide is in [`docs/`](docs/index.md): adding the connector, running published models, reading results, limits, privacy and troubleshooting, in plain language. Build it with `uv run --only-group docs sphinx-build -W -b html docs docs/_build/html` (Read the Docs config: `.readthedocs.yaml`).
+
 This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/viva-superpowers/blob/main/docs/rfcs/RFC-0009-hosted-mcp-connector.md): a thin [FastMCP](https://github.com/jlowin/fastmcp) wrapper over the typed `compose-api-client`. compose-api runs the same `process-bigraph` / `bigraph-schema` runtime as the viva ecosystem, so it executes viva composites natively.
 
 ## Tools

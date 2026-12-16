@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 uv run --extra dev pytest -q                                   # full suite (offline; what CI runs on 3.11 + 3.12)
 uv run --extra dev pytest -q tests/test_server.py::test_catalog_tool   # single test
+uv run --only-group docs sphinx-build -E -W --keep-going -b html docs docs/_build/html   # user guide (CI builds fresh; -E re-reads every page so a broken #anchor in an unchanged page still warns)
 uv run viva-mcp                                                # stdio (default MCP transport)
 uv run scripts/live_check.py --package "viva-mcp[login] @ file://$PWD"   # real round trip as your `compose-api auth login` (one small private run on production compose-api)
 VIVA_MCP_AUTH=none uv run viva-mcp --transport http --port 8000   # streamable-HTTP at 127.0.0.1:8000/mcp (no sign-in)
@@ -42,6 +43,7 @@ All server code is in `viva_mcp/server.py`. Tools share one pattern: `with _sess
 1. Add an `@mcp.tool` function in `server.py`. Its docstring is the description MCP clients see, so write it for an LLM caller.
 2. Add the name to `test_all_expected_tools_registered` in `tests/test_server.py`, and add the matching method to `_FakeSession` if a test calls the tool.
 3. Update the tool tables in `README.md` (and the tool count in its "Status & roadmap" section).
+4. Add the tool to the user guide's `docs/reference/tools.md` (a `### \`name\`` section, written for a scientist, not an LLM). `tests/test_docs.py` fails until the tool list there matches `_TOOLS`, until every literal `ToolError`/`RateLimitError` message is quoted in a `viva-message` block (usually `docs/troubleshooting.md`), and until the `LIMITS` the pages substitute (`docs/conf.py`) equal production's (`deploy/kustomize/vxrails/deployment.yaml`, else the code default). A limit changes in `conf.py` only: the tests also refuse a hard-coded copy of one on any page.
 
 ### Tests and what they don't prove
 

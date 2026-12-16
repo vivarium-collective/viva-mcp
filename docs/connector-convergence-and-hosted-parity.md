@@ -130,7 +130,7 @@ composite-run dedup is an *optional* aside, not on the critical path.
 | Phase | What | New code? | Lane |
 |---|---|---|---|
 | **P1** | `discovery_engine` **store seam** — the cycle/load/apply functions accept a *store* interface, not a `Path`. (Refactor of existing code; the local filesystem becomes one `LocalStore` impl.) | small (a seam over existing logic) | engine (discovery-engine lane) |
-| **P2** | compose-api **studies-as-documents**: a document store keyed by the *existing* `.pbg/schemas` shape + REST routes that run the *hosted* `discovery_engine` against it | the real work, but *logic reused* | **compose-api backend** (hosted team / Alex Patrie) — the long pole |
+| **P2** | compose-api **studies-as-documents**: a document store keyed by the *existing* `.pbg/schemas` shape + REST routes that run the *hosted* `discovery_engine` against it | the real work, but *logic reused* | **compose-api backend** (hosted team) — the long pole |
 | **P3** | Regenerate `compose_api_client`; viva-mcp study tools = thin `ComposeSession` wrappers (the pattern viva-mcp already uses) | minimal (~10 lines/tool) | connector (this lane) |
 | **(opt)** | Consolidate the duplicated composite-run tool *metadata* out of viva-local's `TOOLS` registry, if it drifts in practice | a few lines of data | connector (this lane) |
 
