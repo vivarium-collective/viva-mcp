@@ -22,6 +22,7 @@ from compose_api_client.auth.storage import MemoryCredentialStore
 from compose_api_client.auth.sources import SyncStoredSession
 from compose_api_client.ext import AuthError, ComposeSession, StorageError
 from compose_api_client.auth.session import AuthSession
+from compose_api_client.auth.state import SessionState
 from compose_api_client.profiles import load_profile
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -574,4 +575,52 @@ async def test_a_machine_that_never_signed_in_still_runs_published_models(wire, 
     wire.stdio()
     assert "probe" in await _start(tool, args)
     assert wire.sent
+
+
+class FileBackedKeychain:
+    """A keychain stand-in the client does not take for its in-memory store, so it keeps session state in files, as it
+    does with the OS keychain. A new one holds nothing, like a keychain after sign-out."""
+
+    def __init__(self):
+        self.records = {}
+
+    def load(self, binding_key):
+        return self.records.get(binding_key)
+
+    def save(self, binding_key, record):
+        self.records[binding_key] = record
+
+    def delete(self, binding_key):
+        return self.records.pop(binding_key, None) is not None
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_the_ended_login_is_read_from_the_file_a_real_sign_out_leaves(wire, tmp_path, tool, args):
+    """Falsifies: the guard works only with the in-memory state the other tests share, and misses the session file a
+    real sign-out leaves for the next process; or takes a computer with a live login for one whose login ended."""
+    key = wire.profile.binding_key(persistent=True)
+    keychain = FileBackedKeychain()
+    session = AuthSession(wire.profile, keychain)
+    assert session.state.path.is_relative_to(tmp_path)  # never the developer's own session state
+    keychain.save(key, wire.stored_login().load(key).model_copy(update={"generation": 1}))
+    session.state.write(SessionState(generation=1, active=True))
+    wire.keychain(keychain)
+    wire.stdio()
+    assert server._login_has_ended() is False
+    await AuthSession(wire.profile, keychain).logout()
+    wire.keychain(FileBackedKeychain())  # the next process: nothing is shared but the file
+    assert await _start(tool, args) == server.LOGIN_ENDED_PUBLIC
+    assert wire.sent == []
+
+
+async def test_whoami_says_that_a_login_ended(wire):
+    """Falsifies: after a restart, ``whoami`` reports only that no login applies, so neither Claude nor the person
+    learns why a published-model run is now refused."""
+    store = wire.stored_login()
+    await AuthSession(wire.profile, store).logout()
+    wire.keychain(store)
+    wire.stdio()
+    out = await _whoami()
+    assert out["token_source"] == "anonymous"
+    assert "has ended" in out["hint"] and "compose-api auth login" in out["hint"]
 

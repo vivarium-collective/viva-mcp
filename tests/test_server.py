@@ -445,4 +445,9 @@ async def test_every_tool_that_can_start_a_public_run_says_to_ask_the_user_first
     for tool in able:
         assert "ask the user" in " ".join(tool.description.lower().split()), tool.name
     assert "ask before passing public=true" in " ".join(server.INSTRUCTIONS.lower().split())
+    # A published model run without an account is public with no argument at all: asking about arguments is not enough.
+    for tool in able:
+        if tool.name in {"run_biomodel", "run_biosimulations_project"}:
+            assert "public whatever you pass, so ask the user" in " ".join(tool.description.split()), tool.name
+    assert "before starting any run" in server.INSTRUCTIONS
 

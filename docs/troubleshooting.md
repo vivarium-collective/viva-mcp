@@ -76,20 +76,27 @@ composite public by accident ([Other ways](other-ways.md#running-as-yourself-or-
 ```{code-block} text
 :class: viva-message
 
-your compose-api login has ended or could not be renewed: run `compose-api auth login`, then try again (restart viva-mcp to run without an account instead)
+your compose-api login has ended or could not be renewed: run `compose-api auth login`, then try again (or restart viva-mcp to go on without an account: a run is then public, and needs the user's agreement)
 ```
 
 Only the connector on your own computer says this. It was using your saved login, and the login has
 ended. Nothing runs, so that nothing becomes public by mistake. Run `compose-api auth login`
 (if you installed with `uvx`, the command is
-`uvx --from 'compose-api-client[cli]' compose-api auth login`) and ask again. From version 0.5.1 it remembers this after a restart too: published models are refused as well, with the next
-message, until you sign in again or agree to a public run.
+`uvx --from 'compose-api-client[cli]' compose-api auth login`) and ask again. Until you sign in or restart
+the connector, nothing runs, not even a run you would agree to make public.
+
+After a restart, from version 0.5.1, it still remembers. A published model is then refused with the message
+below until you sign in again or agree to a public run:
 
 ```{code-block} text
 :class: viva-message
 
-your compose-api login on this computer has ended (you signed out, or it could not be renewed), so this run would be anonymous and PUBLIC: run `compose-api auth login`, or, only if the user agrees this run may be public, pass visibility="public"
+your compose-api login on this computer has ended (you signed out, or a sign-in ended or failed), so this run would be anonymous and PUBLIC: run `compose-api auth login`, or, only if the user agrees this run may be public, pass visibility="public"
 ```
+
+You can also see it if you ran `compose-api auth logout` without having signed in, or if a first sign-in
+failed. If this computer's credential store can't be used at all (possible on Linux, which hasn't been
+tested), the connector can't tell that a login ended: ask Claude to check `whoami` before you run anything.
 
 ### The run budget
 

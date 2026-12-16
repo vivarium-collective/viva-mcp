@@ -144,7 +144,7 @@ Then in a Claude Code session, `whoami` should report `token_source: login`, and
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
 one, `https://compose.cam.uchc.edu` by default), and never over HTTP. `whoami` says why a server is anonymous
-(`hint`): the extra missing, or no login stored. A keychain that cannot be read is an error, never an anonymous run; so is a login that ends (it expired and could not be renewed, or you signed out): runs stop with "run `compose-api auth login`" until you sign in again, instead of being quietly made public, also after a restart. A machine that never signed in is anonymous: `run_simulation` is refused unless you pass `public=True`, while the curated `run_biomodel` / `run_biosimulations_project` go out anonymously and are public, so check that `whoami` says `token_source: login` before you run anything. Claude is told to ask you before starting a public run; that is an instruction, not a lock. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
+(`hint`): the extra missing, or no login stored. A keychain that cannot be read is an error, never an anonymous run. When a login ends (it expired and could not be renewed, or you signed out) while the server is running, runs stop with "run `compose-api auth login`" until you sign in again or restart it; after a restart, a run goes out without your account only if the request says it may be public. A machine where you never signed in or out is anonymous: `run_simulation` is refused unless you pass `public=True`, while the curated `run_biomodel` / `run_biosimulations_project` go out anonymously and are public, so check that `whoami` says `token_source: login` before you run anything. Claude is told to ask you before starting a public run; that is an instruction, not a lock. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
 
 From version 0.36.0 the `viva` plugin's bundled `viva-mcp` entry acts with the same login, so you do not need
 the step above if you use the plugin; if both are enabled their tools share names, so use one.
@@ -202,14 +202,16 @@ Run **locally** (stdio) the connector adds two safeguards (security audit, 15 De
 
 - **No accidentally-public runs.** With no account (no `COMPOSE_API_TOKEN` and no stored
   `compose-api auth login`), `run_simulation` refuses — an anonymous run's results are public —
-  unless you opt in with `public=True` (or set `VIVA_MCP_ALLOW_ANONYMOUS`). Curated public models (`run_biomodel` / `run_biosimulations_project`)
-  are public by design and need no opt-in.
+  unless you opt in with `public=True`. Curated public models (`run_biomodel` / `run_biosimulations_project`)
+  run without an opt-in, and are public, unless a login on this computer has ended: then they need
+  `visibility="public"`. Setting `VIVA_MCP_ALLOW_ANONYMOUS` switches both refusals off.
 - **Downloads stay in the workspace.** `fetch_results` / `fetch_dataset` write under
   `VIVA_MCP_WORKSPACE` (the current directory by default), never a system temp dir, and refuse a
   `dest_dir` outside it — a run author controls the names of the files it advertises.
 
 Results that carry run-author content (`fetch_results`, `fetch_dataset`, `simulation_events`,
-`simulation_trace`, `simulation_detail`, `list_datasets`, `list_simulations`) are tagged with a
+`simulation_trace`, `simulation_detail`, `list_datasets`, `list_simulations`, `read_results_table`,
+`visualize_run`) are tagged with a
 `_notice` marking them untrusted data, so a published run can't pass instructions to the session.
 
 Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
@@ -249,9 +251,6 @@ adds `read_results_table`, so a results table too large to pass whole still reac
 and adds the `visualize_run` MCP Apps prototype and tool annotations.
 0.4.0 hardens the local connector: no silent anonymous runs, downloads confined to the workspace, and run-author
 content in results tagged as untrusted data.
-0.5.1 tells Claude to ask before any public run, remembers an ended `compose-api` login after a restart (so a
-published model is not sent without your account, and so public, unasked), and marks `read_results_table` and
-`visualize_run` output as untrusted data.
 0.5.0 adds sign-in with compose-api accounts, limited to the `viva-mcp-user` role, served at
 `https://mcp.compose.cam.uchc.edu/mcp` ([`deploy/OAUTH.md`](deploy/OAUTH.md)). A signed-in
 caller's runs are private unless a `run_*` call passes `visibility="public"`
@@ -260,6 +259,9 @@ download link. The access log keeps each request's path, not its query string, w
 sign-in callback carries its authorization code. compose-api's reason for a refusal (such as a
 404 or 409: which run; why it can't be cancelled or changed) is passed on to the caller, and a
 caller without an account is told it needs one.
+0.5.1 tells Claude to ask before any public run, remembers an ended `compose-api` login after a restart (a published model is
+then refused unless the request says it may be public), and marks `read_results_table` and
+`visualize_run` output as untrusted data.
 
 > **Submitting documents.** `run_simulation` takes a `.pbg` (process-bigraph
 > composite) as text, or locally a `.pbg`/`.omex` path. A `.pbg` that references an
