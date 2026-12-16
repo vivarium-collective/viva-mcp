@@ -41,7 +41,7 @@ The word covers three different things, and only the first two are in question h
 
 | Route (compose-api) | Kind | Who may call it | Client 0.7.126 method | Reached by viva-mcp |
 |---|---|---|---|---|
-| `POST /simulation/run` with no environment named: `_inferred` makes a mash-up (`simulation.py:252`) and builds it in the background (`:256`) | A | any **signed-in** caller; anonymous gets 401 "sign in to have one made" (`:246`) | `submit()` without `environment` | **yes**: `run_simulation`, whenever the caller is signed in (v0.4.0 sign-in, or a forwarded bearer token with `VIVA_MCP_AUTH=none`) |
+| `POST /simulation/run` with no environment named: `_inferred` makes a mash-up (`simulation.py:252`) and builds it in the background (`:256`) | A | any **signed-in** caller; anonymous gets 401 "sign in to have one made" (`:246`) | `submit()` without `environment` | **yes**: `run_simulation`, whenever the caller is signed in (v0.5.0 sign-in, or a forwarded bearer token with `VIVA_MCP_AUTH=none`) |
 | `POST /registry/environments/{name}/versions` (`registry.py:505`) | A, or B for a user version | environment administrator; builder role (`environment_builder_role`) for an environment with `user_builds` (`_may_make_versions`, `:466`) | `create_environment_version()` | no |
 | `POST /registry/mash-ups/versions` (`registry.py:684`) | A (administrator: "built here, from code no one has reviewed, as root in the privileged build pod"), B (builder: built on GitHub, pulled) | environment administrator, or builder (`_may_make_mash_up_versions`, `:652`) | not in 0.7.126 | no |
 | `POST /builder/report` (`builder.py:163`) | B (pulls a builder run's image) | only a trusted job of the approved builder workflow (`_trusted_job`, `:37`), not a user | none | no |
@@ -54,7 +54,7 @@ None of them is a build route. The curated runs never infer an environment: neit
 `comparisons.py` nor `compose_api/sedml/` calls `_inferred` or `mash_up_for`.
 
 **So the one way the MCP can start an A or B build is `run_simulation` with no environment named, by a signed-in
-caller.** v0.4.0 signs every hosted caller in, which is what opens it.
+caller.** v0.5.0 signs every hosted caller in, which is what opens it.
 
 ## The policy
 
@@ -67,11 +67,15 @@ caller.** v0.4.0 signs every hosted caller in, which is what opens it.
 How A is closed: on a hosted server, `run_simulation` always names an environment. A named environment never
 builds: `_named_environment` (`simulation.py:78`) resolves a declared environment or an existing mash-up, or answers
 400 "No environment X is offered here.", and the run skips inference because `named` is true (`:356`). With nothing
-named, viva-mcp names `registry_env` on a hosted server, and also when callers sign in with hosted mode turned
-off (`_hosted() or _signed_in()`). A caller may name any environment that exists (`list_environments`).
+named, viva-mcp names `registry_env` on a hosted server, and whenever any compose-api credential is in effect, hosted
+or not: sign-in, a bearer token, `COMPOSE_API_TOKEN`, or (stdio, `viva-mcp[login]`) the login the compose-api CLI
+stored (`_hosted() or _signed_in()` or the session that submits carries a credential). A caller may name any environment that exists
+(`list_environments`).
 
-stdio is left as it is. A local caller uses their own compose-api token, which works the same from the compose-api
-CLI, so the MCP gives them nothing they did not have already.
+A local anonymous run is left as it was: compose-api infers its environment from the document's classes, and it
+makes and builds one only for a signed-in caller. A local run with an account is not: it names `registry_env` like
+any other, so the MCP cannot be used to start a build that the compose-api CLI could (Eran's scope: prebuilt
+environments only).
 
 What would have to be true before the MCP ever exposed a build of kind A or B (owner: Alex, with Jim and Novrus):
 the secure remote-build design (sandboxing, who may build, what is reviewed, a quota) is done and running for the
@@ -87,10 +91,11 @@ workbench, and Eran and Jim agree the MCP should have it.
 - **A named mash-up whose image is not ready yet.** The run's preparation makes the existing version's image ready
   (kind C, `ensure_image`). No new environment is made.
 - **`VIVA_MCP_AUTH=none` with a forwarded bearer token.** compose-api sees a signed-in caller, so inference could
-  build there too. The rule therefore keys on `_hosted()`, not only on `_signed_in()`.
+  build there too. The rule therefore keys on `_hosted()` and on any credential the submitting session carries, not only on
+  `_signed_in()`.
 - **Hosted mode turned off over HTTP (`VIVA_MCP_HOSTED=0`).** With sign-in on, the rule still holds (`_signed_in()`).
-  With `VIVA_MCP_AUTH=none` the operator has chosen local behaviour for a private deployment, so the environment
-  is left to compose-api, as under stdio (`deploy/DEPLOY.md`, "Hosted policy").
+  With `VIVA_MCP_AUTH=none` it holds for a caller who sends a token; an anonymous caller's run is
+  left to compose-api, as under stdio (`deploy/DEPLOY.md`, "Hosted policy"), and compose-api builds nothing for it.
 - **A composite of classes `registry_env` lacks.** With `registry_env` named by default, compose-api validates the
   document against that environment (`validate_submission(..., environment=...)`, `registry/validation.py:327`).
   Under its default `enforce` address policy (`config.py:164`) it refuses the run with a 400 and its violations,

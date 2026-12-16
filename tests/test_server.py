@@ -75,6 +75,8 @@ def test_id_of_reads_compose_api_simulation_database_id():
 class _FakeSession:
     """Context-manager stand-in for ComposeSession."""
 
+    tokens = None  # like ComposeSession.tokens: None means no credential source (anonymous)
+
     def __enter__(self):
         return self
 
@@ -212,7 +214,7 @@ async def test_simulation_status_tool():
 
 @pytest.mark.asyncio
 async def test_run_simulation_missing_document_errors():
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="document not found"):  # not the anonymous-run refusal, which is a different error
         await _call("run_simulation", {"document_path": "/no/such/file.json"})
 
 

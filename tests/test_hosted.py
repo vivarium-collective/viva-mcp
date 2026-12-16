@@ -56,6 +56,7 @@ class _Compose:
     def __init__(self, *, base_url, token):
         _Compose.sessions.append({"base_url": base_url, "token": token})
         self.base_url, self.token = base_url, token
+        self.tokens = token or None  # like ComposeSession.tokens: None means anonymous
 
     def __enter__(self):
         return self
@@ -202,6 +203,15 @@ async def test_hosted_fetch_results_inline_and_never_writes(monkeypatch):
     assert "hint" not in res  # no truncated table, so no pointer to read_results_table
 
 
+async def test_hosted_fetch_results_tags_its_content_as_data(monkeypatch):
+    """Falsifies: the text a hosted server returns inline from a run's results archive (a run author's files) goes
+    back without the ``_notice`` that marks it untrusted data."""
+    monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("fetch_results", {"simulation_id": 5})).data
+    assert res["_notice"] == server._DATA_NOTICE
+
+
 async def test_fetch_results_inlines_smallest_first_and_picks_named_files(monkeypatch):
     """Falsifies: one large file crowds every other file out of the inline budget, or a caller
     cannot ask for a particular file."""
@@ -239,7 +249,7 @@ async def test_private_run_results_get_a_note_not_a_dead_link(monkeypatch):
     """Falsifies: fetch_results hands a signed-in caller a download link to their private run.
 
     A browser link carries no sign-in, so compose-api answers it 404 for a private run (every
-    signed-in run unless asked public, v0.4.0). The text inline must still come back."""
+    signed-in run unless asked public, v0.5.0). The text inline must still come back."""
     monkeypatch.setenv("VIVA_MCP_INLINE_MAX_BYTES", "1000")
     async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
         res = (await c.call_tool("fetch_results", {"simulation_id": 6})).data
@@ -530,15 +540,17 @@ async def test_a_signed_in_run_names_its_environment_with_hosted_mode_off(monkey
 
 
 async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tmp_path):
-    """Falsifies: the hosted default reaches local (stdio) runs, whose caller uses their own token and
-    whose environment compose-api infers, as it would for that token from the compose-api CLI."""
+    """Falsifies: the default environment reaches an anonymous local (stdio) run, which compose-api leaves
+    to infer from the document's classes as before. The run is anonymous on purpose (``public=True``: without
+    that the connector refuses it, tests/test_security.py). A local run with an account (a token, or a stored
+    ``compose-api auth login``) does name one: tests/test_login.py."""
     monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
     sent = _submits_through_the_real_client(monkeypatch)
     doc = tmp_path / "model.pbg"
     doc.write_text(DOC)
     async with Client(server.mcp) as c:
         with pytest.raises(ToolError, match="probe"):
-            await c.call_tool("run_simulation", {"document_path": str(doc)})
+            await c.call_tool("run_simulation", {"document_path": str(doc), "public": True})
     [request] = sent
     assert "environment" not in request.url.params
 
@@ -586,6 +598,17 @@ async def test_bearer_header_uploads_content_as_that_user():
     assert res["simulation_id"] == 7
     [(_, name, text, kw)] = _calls("submit")
     assert (name, text, kw["tags"]) == ("composite.pbg", DOC, ("viva-mcp",))
+    assert _Compose.sessions[-1]["token"] == "user-token"
+
+
+async def test_a_bearer_header_is_an_account_on_a_non_hosted_http_server(monkeypatch):
+    """Falsifies: the anonymous-run refusal (security audit, step 4) reads a signal that leaves out the request's
+    bearer token, so a person who sends one to a private HTTP deployment with hosted mode off (so the hosted rule
+    that refuses anonymous uploads does not apply) is refused as anonymous."""
+    monkeypatch.setenv("VIVA_MCP_HOSTED", "0")
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        res = (await c.call_tool("run_simulation", {"document": DOC})).data
+    assert res["simulation_id"] == 7
     assert _Compose.sessions[-1]["token"] == "user-token"
 
 
@@ -675,7 +698,8 @@ async def test_stdio_mode_keeps_local_paths(monkeypatch, tmp_path):
     doc = tmp_path / "model.pbg"
     doc.write_text(DOC)
     async with Client(server.mcp) as c:
-        res = (await c.call_tool("run_simulation", {"document_path": str(doc)})).data
+        # public=True: an anonymous local run is now an explicit choice (step 4), not silent.
+        res = (await c.call_tool("run_simulation", {"document_path": str(doc), "public": True})).data
     assert res["simulation_id"] == 7
     assert _calls("submit")[0][1] == "model.pbg"
 
