@@ -251,7 +251,8 @@ async def test_stdio_mode_keeps_local_paths(monkeypatch, tmp_path):
     doc = tmp_path / "model.pbg"
     doc.write_text(DOC)
     async with Client(server.mcp) as c:
-        res = (await c.call_tool("run_simulation", {"document_path": str(doc)})).data
+        # public=True: an anonymous local run is now an explicit choice (step 4), not silent.
+        res = (await c.call_tool("run_simulation", {"document_path": str(doc), "public": True})).data
     assert res["simulation_id"] == 7
     assert _calls("submit")[0][1] == "model.pbg"
 

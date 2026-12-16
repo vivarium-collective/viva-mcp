@@ -155,6 +155,20 @@ transports). A hosted server shares no filesystem with its callers, so:
   **kill switch** for runs; catalog answers are cached for anonymous callers. Every run is
   tagged `viva-mcp`. Details: [`deploy/DEPLOY.md`](deploy/DEPLOY.md), "Hosted policy".
 
+Run **locally** (stdio) the connector adds two safeguards (security audit, 15 Dec 2026):
+
+- **No accidentally-public runs.** With no sign-in (`COMPOSE_API_TOKEN`), `run_simulation` refuses —
+  an anonymous run's results are public — unless you opt in with `public=True` (or set
+  `VIVA_MCP_ALLOW_ANONYMOUS`). Curated public models (`run_biomodel` / `run_biosimulations_project`)
+  are public by design and need no opt-in.
+- **Downloads stay in the workspace.** `fetch_results` / `fetch_dataset` write under
+  `VIVA_MCP_WORKSPACE` (the current directory by default), never a system temp dir, and refuse a
+  `dest_dir` outside it — a run author controls the names of the files it advertises.
+
+Results that carry run-author content (`fetch_results`, `fetch_dataset`, `simulation_events`,
+`simulation_trace`, `simulation_detail`, `list_datasets`, `list_simulations`) are tagged with a
+`_notice` marking them untrusted data, so a published run can't pass instructions to the session.
+
 Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
 
 ## Configuration (environment)
@@ -163,6 +177,8 @@ Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
 |---|---|---|
 | `COMPOSE_API_URL` | `https://compose.cam.uchc.edu` | compose-api base URL (point at a local instance for dev) |
 | `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** — anonymous runs are public. Ignored for a request that carries its own `Authorization` header. |
+| `VIVA_MCP_WORKSPACE` | *(cwd)* | Directory local (stdio) downloads are confined to; a `dest_dir` outside it is refused. |
+| `VIVA_MCP_ALLOW_ANONYMOUS` | `false` | Permit anonymous (public) `run_simulation` locally without the per-call `public=True` opt-in. |
 
 Token precedence per call: a client's `Authorization: Bearer <token>` on the incoming HTTP request (hosted multi-user), else `COMPOSE_API_TOKEN` from the environment (stdio / local), else anonymous (public runs). To run as yourself locally, obtain a token via the compose-api CLI (`compose-api auth login`, then an automation token) and set `COMPOSE_API_TOKEN`. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
 
