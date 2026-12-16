@@ -185,6 +185,30 @@ pilot) to validate end-to-end — both ship today. Then add **per-user OAuth** a
 follow-on once the Auth0 resource-server wiring is in place. Tiers 1–2 need no
 redeploy to switch (request-driven); tier 3 adds the OAuth metadata/endpoints.
 
+## Automation uses its own run-only token — never a person's
+
+Security audit (15 Dec 2026), step 15. Unattended automation — a scheduled job or a
+GitHub bot that runs simulations on its own — is the riskiest pattern when it carries a
+*person's* long-lived login: a stored full-access credential acting with no one approving
+each run. The rule for any viva-mcp automation:
+
+- **Automation authenticates as itself**, with a compose-api token issued for that job —
+  never a real person's token, and never a shared human account.
+- **That token is run-only and short-lived.** It should carry only the run/read scope the
+  job needs (not build or administer) and expire on the order of the job, not forever.
+  Scoped, expiring tokens are a compose-api/Auth0 capability (audit step 7); until they
+  exist, use the narrowest dedicated service account available and rotate it.
+- **A person's login is never stored where automation runs** — not in a CI secret, a cron
+  environment, a GitHub Actions secret, or an image. Put the job's *own* token in that
+  secret instead (tier 2: `COMPOSE_API_TOKEN`, or a static `Authorization` header).
+- Remember that on a hosted deployment `COMPOSE_API_TOKEN` makes *every* tokenless caller
+  act as that account (the server warns at startup), so set it only to an
+  automation/service token and only on a **private** deployment — never on a public one.
+
+This is an operational rule, not something the connector enforces on its own: viva-mcp
+forwards whatever token it is given. The enforcement side — scoped, expiring tokens — lands
+with the compose-api/Auth0 work in audit step 7.
+
 ## Health & observability
 
 - The MCP endpoint is at `/mcp`; a TCP/HTTP liveness check on the listen port is
