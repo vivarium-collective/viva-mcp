@@ -241,3 +241,16 @@ def test_the_claude_code_page_pins_the_release_it_describes():
     pins = re.findall(r"viva-mcp\[login\]==([0-9]+\.[0-9]+\.[0-9]+)", page)
     assert pins and set(pins) == {version}
     assert f"viva-mcp {version}" in page
+
+
+def test_the_claude_code_page_expects_the_version_it_pins():
+    # Step 2 prints viva_mcp.__version__ and says what the last line is: a release that moves the
+    # pin but not that line would send a reader who did everything right to "stop".
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    page = (DOCS / "guides" / "claude-code.md").read_text(encoding="utf-8")
+    assert "print(viva_mcp.__version__)" in page
+    expected = re.findall(r"The last line is `([0-9]+\.[0-9]+\.[0-9]+)`", page)
+    assert expected == [version]
+    # ... and that sentence is the one that follows the command, not a stray one elsewhere.
+    assert page.index("print(viva_mcp.__version__)") < page.index(f"The last line is `{version}`")
+    assert page.index(f"The last line is `{version}`") < page.index("claude mcp add --scope user viva-mcp-login")
