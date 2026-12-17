@@ -19,12 +19,13 @@ an environment that runs it. To run your own composite instead, see
 
 There are two ways to do it:
 
-- **With the `viva` plugin (recommended)**: [With the viva plugin](#with-the-viva-plugin). One install
-  gives Claude both halves of the work: viva-mcp for everything on compose-api (who you are,
-  environments, runs, results), and the viva-superpowers skills and `viva-local` server for the
-  process-bigraph side (the workspace, its models, writing the simulation file). Nothing to build by hand.
-- **With the viva-mcp connector only**: steps 1 to 7 below. You don't need the plugin: this route
-  installs viva-mcp from PyPI as a connector and builds the simulation file with a command.
+- **With the `viva` plugin (inside a workspace)**: [With the viva plugin](#with-the-viva-plugin). One install
+  per workspace folder gives Claude viva-mcp for compose-api (who you are, environments, runs, results), and
+  the viva-superpowers skills and `viva-local` server for the process-bigraph side (the workspace, its models,
+  writing the simulation file). Nothing to build by hand.
+- **With the viva-mcp connector only (from any folder)**: steps 1 to 7 below. One install at user scope
+  gives compose-api in every folder, with no workspace needed. This route installs viva-mcp from PyPI as a
+  connector and builds the simulation file with a command.
 
 ## Before you start
 
@@ -239,6 +240,16 @@ The `viva` plugin gives Claude both halves of the job: viva-mcp for compose-api,
 viva-superpowers skills and `viva-local` server for the workspace. Claude writes the simulation file
 itself, so there is nothing to build by hand.
 
+Choose the route by where you work:
+
+- The **`viva-mcp-login` connector** (the connector route, steps 1 to 7) is compose-api only. It is installed
+  once at user scope and works from any folder. Use it for runs that need no local workspace, such as the
+  curated BioModels and BioSimulations runs, and for a `.pbg` file you already have.
+- The **`viva` plugin** (this section) bundles the same compose-api connector, under the name `viva-mcp`,
+  and adds `viva-local` and the `/viva` skills. It is installed per workspace folder, and `viva-local` only
+  works in a folder with a `workspace.yaml`. The two connectors are separate servers: approve each one by
+  name, and `viva-mcp-login` is not the same entry as `viva-mcp`.
+
 1. Do [step 1](#1-sign-in-to-compose-api) (sign in) and the clone command of
    [step 3](#3-get-the-workspace-and-build-the-simulation-file).
 2. Add the plugin to the workspace folder and start Claude Code there. Say yes if asked whether you
@@ -250,7 +261,11 @@ itself, so there is nothing to build by hand.
 
    Type `/mcp`: the plugin's `viva-mcp` and `viva-local` should be connected (on the very first start
    they can take a minute to download; reconnect them there). If you already had the `viva` plugin, it
-   must be 0.37.0 or newer: `claude plugin update viva@viva-superpowers`.
+   must be 0.38.1 or newer: `claude plugin update viva@viva-superpowers`.
+
+   Install the plugin in the clone from step 3, not in a studies folder or any other folder without a
+   simulation package. `/viva:session` stops there, and so does `viva-local`: it finds composites only in the
+   workspace's `viva_<name>/` package, and the clone has `viva_biogears/`.
 3. Type this, and allow each request once after reading it. `/viva:session` checks the sign-in first, then
    the workspace, and stops with the next step if either check fails:
 
@@ -263,6 +278,10 @@ Before you allow `run_simulation`, check that it names the exported file
 visibility `private`, and at time 10 a blood volume near 5500.21 mL, about 32.17 mL lost, a heart rate
 near 72.37 and a mean arterial pressure near 95.80. If `/viva:session` stops at the sign-in or the
 workspace check, see [If something goes wrong](#if-something-goes-wrong).
+
+The reference run (run 14422) produced a `.pber` file, not a CSV, so `read_results_table` cannot read its
+results. Its values were read from the downloaded zip, which `fetch_results` saves in
+`.viva-mcp-downloads/` inside the workspace.
 
 ## If something goes wrong
 

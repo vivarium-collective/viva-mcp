@@ -59,8 +59,9 @@ None of these is scheduled yet. If one matters to you, say so on the
   ([details](troubleshooting.md#refused-the-run-isnt-yours)).
 - **Links for public runs in private environments.** A public run in an environment that needs a
   particular role still gets a download link that won't open, because the connector can't tell.
-- **Your own SBML model.** compose-api can run an SBML model or SED-ML archive of your own, but the
-  connector has no tool for it yet ([details](guides/your-own-model.md)).
+- **Your own SBML model, on the hosted connector.** compose-api can run an SBML model of your own, but the
+  hosted connector can't take a model file. On your own computer it can, by bundling the model in an `.omex`
+  archive ([details](guides/your-own-model.md)).
 - **A shorter simulator list.** `list_simulators` returns several hundred KB, too much for a chat.
 
 ## Claude Science is moving into Claude
@@ -80,7 +81,7 @@ viva-superpowers project), in four phases:
 2. **The full set of tools.** Built.
 3. **A hosted version Claude can reach over the internet.** Built, with sign-in; not live yet.
 4. **Bundled with the Vivarium Collective's plugin for Claude Code.** Built: the plugin, from version
-   0.36.0, bundles viva-mcp 0.5 ([Other ways to use it](other-ways.md)).
+   0.36.0, bundles viva-mcp 0.5.2 from version 0.38.1 ([Other ways to use it](other-ways.md)).
 
 The source code is at
 [github.com/vivarium-collective/viva-mcp](https://github.com/vivarium-collective/viva-mcp).
