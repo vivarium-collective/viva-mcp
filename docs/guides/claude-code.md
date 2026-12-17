@@ -235,85 +235,33 @@ Things to know:
 
 ## With the viva plugin
 
-The recommended route: the whole walkthrough with the `viva` plugin from viva-superpowers, and no
-separate connector. The plugin brings two servers and its skills:
+The `viva` plugin gives Claude both halves of the job: viva-mcp for compose-api, and the
+viva-superpowers skills and `viva-local` server for the workspace. Claude writes the simulation file
+itself, so there is nothing to build by hand.
 
-- **viva-mcp**, for everything on compose-api: who you are, environments, runs, status and results.
-  It uses the same compose-api sign-in as step 1.
-- **viva-local** and the `/viva` skills, for the process-bigraph side: the workspace, its models and
-  writing the simulation file from them. `viva-local` starts only in a workspace folder (one with a
-  `workspace.yaml`).
+1. Do [step 1](#1-sign-in-to-compose-api) (sign in) and the clone command of
+   [step 3](#3-get-the-workspace-and-build-the-simulation-file).
+2. Add the plugin to the workspace folder and start Claude Code there. Say yes if asked whether you
+   trust the folder.
 
-:::{admonition} This changes an installed viva plugin everywhere
-:class: warning
+   ```bash
+   cd <your-workspace-repo> && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin install viva@viva-superpowers --scope local && claude --permission-mode manual
+   ```
 
-If you already have the `viva` plugin, the install command also updates it for every folder on your
-computer and clean-up doesn't undo that. The newer plugin uses your compose-api sign-in (older ones
-did not). If you don't want that, use steps 1 to 7 instead.
-:::
+   Type `/mcp`: the plugin's `viva-mcp` and `viva-local` should be connected (on the very first start
+   they can take a minute to download; reconnect them there). If you already had the `viva` plugin, it
+   must be 0.36.0 or newer: `claude plugin update viva@viva-superpowers`.
+3. Paste this, and allow each request once after reading it:
 
-### P1. Sign in and get the workspace
+   ```text
+   Use the viva plugin: its viva-mcp server for compose-api, and viva-local and /viva skills for this workspace. Do not install anything or start a public run, and never print a password or token. First call whoami and tell me token_source; if it is not login, stop. Then export the biogears_hemorrhage composite, run it in the viva-biogears environment with interval 10 and description "getting started", wait until it finishes, and read its results table. Tell me the run id, its visibility, and at time 10 the blood volume, blood lost, heart rate and mean arterial pressure.
+   ```
 
-Do [step 1](#1-sign-in-to-compose-api), then clone the workspace as in the first command of
-[step 3](#3-get-the-workspace-and-build-the-simulation-file) (stop after it prints `27699c7`; you
-don't build the file by hand).
-
-### P2. Add the plugin to the workspace folder
-
-```bash
-cd <your-workspace-repo> && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin marketplace update viva-superpowers && claude plugin install viva@viva-superpowers --scope local && { claude plugin update viva@viva-superpowers --scope user > /dev/null 2>&1; claude plugin list --json | python3 -I -c 'import json,os,sys; [print("Version:", p["version"], "("+p["scope"]+")") for p in json.load(sys.stdin) if p["id"]=="viva@viva-superpowers" and p.get("projectPath") in (None, os.getcwd())]'; }
-uvx 'viva-mcp[login]>=0.5,<0.6' --help > /dev/null && uvx --with 'fastmcp>=4.0' --from 'vivarium-workbench>=0.6.34' vivarium-workbench mcp --help
-```
-
-Every `Version:` line should say 0.36.0 or higher. The second command downloads both servers, so
-Claude Code doesn't have to when it first starts them.
-
-### P3. Start Claude Code and check who you are
-
-Say yes if asked whether you trust the folder, and type `/mcp`: the `viva` plugin's `viva-mcp` and
-`viva-local` should be connected.
-
-```bash
-cd <your-workspace-repo> && claude --permission-mode manual
-```
-
-Claude Code asks before it uses a tool. Read each request and allow it once. Paste one message at a
-time.
-
-```text
-For this whole session, use the viva plugin's viva-mcp server for everything on compose-api, and the viva plugin's viva-local server and /viva skills for this workspace and its models. Do not use /viva:remote-run or any other server. Do not install anything or run the workspace's tests. Only run a shell command if I ask for it. Never print a password or token. If a result is not what I say to expect, stop and tell me; do not try another way.
-```
-
-```text
-Call whoami on the viva plugin's viva-mcp. Show me the result, but replace the value of principal with the word present (or absent if it is empty). Tell me token_source, hosted, base_url and the health result.
-```
-
-Expect the same as [step 4](#4-start-claude-code-and-check-who-you-are): `token_source` `login`,
-`hosted` false, `base_url` `https://compose.cam.uchc.edu`. **If `token_source` is anything else, run
-nothing**: see [If something goes wrong](#if-something-goes-wrong).
-
-### P4. Write the simulation file
-
-```text
-Use viva-local to call export_composite with composite biogears_hemorrhage. Tell me the path of the file it wrote and summarize what the composite simulates. Do not run anything yet.
-```
-
-The file is `<your-workspace-repo>/.pbg/exports/biogears_hemorrhage.pbg`: the same patient losing
-blood from the right leg that step 3 builds by hand. To learn more about the workspace first, ask
-Claude to use `/viva:explore` (read-only).
-
-### P5. Run it and get the results
-
-```text
-Call list_environments on the viva plugin's viva-mcp and tell me whether viva-biogears is listed. Then call run_simulation with document_path <your-workspace-repo>/.pbg/exports/biogears_hemorrhage.pbg, environment viva-biogears, interval 10 and description "getting started". Then call simulation_detail on the new run and tell me its simulation_id, environment_version.environment, visibility and mine.
-```
-
-Before you allow `run_simulation`, check that the request has only that file, the environment
-`viva-biogears`, the interval 10 and the description. You should get a run ID, environment
-`viva-biogears`, visibility `private` and `mine` true. Then follow it and download it with the last
-two messages of [step 5](#5-run-it-and-get-the-results) (they work the same on the plugin's
-`viva-mcp`; say "the viva plugin's viva-mcp" where they say `viva-mcp-login`), and read the numbers
-with the command there. Expect the same numbers.
+Before you allow `run_simulation`, check that it names the exported file
+(`.pbg/exports/biogears_hemorrhage.pbg`), the environment `viva-biogears` and the interval 10. Expect
+visibility `private`, and at time 10 a blood volume near 5500.21 mL, about 32.17 mL lost, a heart rate
+near 72.37 and a mean arterial pressure near 95.80. If `token_source` isn't `login`, see
+[If something goes wrong](#if-something-goes-wrong).
 
 ## If something goes wrong
 
