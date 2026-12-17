@@ -17,6 +17,15 @@ downloads the results. The workspace, viva-biogears, is an arbitrary choice: com
 an environment that runs it. To run your own composite instead, see
 [Your own workspace](#your-own-workspace).
 
+There are two ways to do it:
+
+- **With the `viva` plugin (recommended)**: [With the viva plugin](#with-the-viva-plugin). One install
+  gives Claude both halves of the work: viva-mcp for everything on compose-api (who you are,
+  environments, runs, results), and the viva-superpowers skills and `viva-local` server for the
+  process-bigraph side (the workspace, its models, writing the simulation file). Nothing to build by hand.
+- **With the viva-mcp connector only**: steps 1 to 7 below. You don't need the plugin: this route
+  installs viva-mcp from PyPI as a connector and builds the simulation file with a command.
+
 ## Before you start
 
 - A Mac (Linux and Windows are not tested) with [Claude Code](https://claude.com/claude-code),
@@ -27,8 +36,7 @@ an environment that runs it. To run your own composite instead, see
   spaces and **doesn't exist yet**, for example `~/code/viva-biogears`. The commands create it and add
   a branch of your own, and [Clean up](#clean-up) deletes it, so never use a folder that holds your
   own work. Replace the whole `<your-workspace-repo>`, angle brackets included, every time it appears;
-  don't type it as it is. `<your-workspace-copy>`, used only in
-  [With the viva plugin](#with-the-viva-plugin), is a second new folder for a second copy.
+  don't type it as it is.
 - Keep your account ID (the `Identity:` line), passwords and tokens to yourself, also when you report
   a problem.
 
@@ -94,8 +102,8 @@ curl -fsSL https://raw.githubusercontent.com/biosimulations/compose-api/410aa5df
 ```
 
 The last line should say `same as the compose-api test copy: True`. (`--exclude-newer` makes uv use the
-package versions available on that date, so the file builds the same way later. The `viva` plugin can
-write this file for you instead: see [With the viva plugin](#with-the-viva-plugin).)
+package versions available on that date, so the file builds the same way later. With the `viva`
+plugin you don't need this step: see [With the viva plugin](#with-the-viva-plugin).)
 
 ## 4. Start Claude Code and check who you are
 
@@ -190,7 +198,7 @@ own way. A person has run the example above end to end (on viva-mcp 0.5.0). The 
 step 2 is new, and no other workspace has been tried yet.
 
 1. **Get your composite as a file**: a `.pbg` file, or an `.omex` archive that bundles it with the
-   files it refers to. (With the `viva` plugin, `export_composite` writes one from a workspace: see
+   files it refers to. (With the `viva` plugin, `viva-local`'s `export_composite` writes one from a workspace: see
    [With the viva plugin](#with-the-viva-plugin).)
 2. **Find an environment that has every class it uses.** Ask Claude to call `list_environments` and
    `catalog` on `viva-mcp-login` ([Your own model](your-own-model.md#explore-the-classes-you-can-build-with)
@@ -227,37 +235,85 @@ Things to know:
 
 ## With the viva plugin
 
-The `viva` plugin adds viva-mcp and a local server, `viva-local`, that can write the simulation file
-from the workspace. Use a second, untouched copy of the workspace for it.
+The recommended route: the whole walkthrough with the `viva` plugin from viva-superpowers, and no
+separate connector. The plugin brings two servers and its skills:
+
+- **viva-mcp**, for everything on compose-api: who you are, environments, runs, status and results.
+  It uses the same compose-api sign-in as step 1.
+- **viva-local** and the `/viva` skills, for the process-bigraph side: the workspace, its models and
+  writing the simulation file from them. `viva-local` starts only in a workspace folder (one with a
+  `workspace.yaml`).
 
 :::{admonition} This changes an installed viva plugin everywhere
 :class: warning
 
-If you already have the `viva` plugin, the second command also updates it for every folder on your
-computer and, unlike step 2's connector, clean-up doesn't undo that. The newer plugin uses your
-compose-api sign-in (older ones did not). If you don't want that, build the file as in step 3.
+If you already have the `viva` plugin, the install command also updates it for every folder on your
+computer and clean-up doesn't undo that. The newer plugin uses your compose-api sign-in (older ones
+did not). If you don't want that, use steps 1 to 7 instead.
 :::
 
+### P1. Sign in and get the workspace
+
+Do [step 1](#1-sign-in-to-compose-api), then clone the workspace as in the first command of
+[step 3](#3-get-the-workspace-and-build-the-simulation-file) (stop after it prints `27699c7`; you
+don't build the file by hand).
+
+### P2. Add the plugin to the workspace folder
+
 ```bash
-{ [ -d <your-workspace-copy> ] || git clone https://github.com/vivarium-collective/viva-biogears.git <your-workspace-copy>; } && git -C <your-workspace-copy> checkout -q --detach 27699c723ffe05e15c06a228d83cacfc3264cc47 && git -C <your-workspace-copy> rev-parse --short HEAD
-cd <your-workspace-copy> && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin marketplace update viva-superpowers && claude plugin install viva@viva-superpowers --scope local && { claude plugin update viva@viva-superpowers --scope user > /dev/null 2>&1; claude plugin list --json | python3 -I -c 'import json,os,sys; [print("Version:", p["version"], "("+p["scope"]+")") for p in json.load(sys.stdin) if p["id"]=="viva@viva-superpowers" and p.get("projectPath") in (None, os.getcwd())]'; }
+cd <your-workspace-repo> && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin marketplace update viva-superpowers && claude plugin install viva@viva-superpowers --scope local && { claude plugin update viva@viva-superpowers --scope user > /dev/null 2>&1; claude plugin list --json | python3 -I -c 'import json,os,sys; [print("Version:", p["version"], "("+p["scope"]+")") for p in json.load(sys.stdin) if p["id"]=="viva@viva-superpowers" and p.get("projectPath") in (None, os.getcwd())]'; }
 uvx 'viva-mcp[login]>=0.5,<0.6' --help > /dev/null && uvx --with 'fastmcp>=4.0' --from 'vivarium-workbench>=0.6.34' vivarium-workbench mcp --help
-cd <your-workspace-copy> && claude --permission-mode manual
 ```
 
-Every `Version:` line should say 0.36.0 or higher. In that session, allow only `export_composite` from
-the plugin's `viva-local`:
+Every `Version:` line should say 0.36.0 or higher. The second command downloads both servers, so
+Claude Code doesn't have to when it first starts them.
+
+### P3. Start Claude Code and check who you are
+
+Say yes if asked whether you trust the folder, and type `/mcp`: the `viva` plugin's `viva-mcp` and
+`viva-local` should be connected.
+
+```bash
+cd <your-workspace-repo> && claude --permission-mode manual
+```
+
+Claude Code asks before it uses a tool. Read each request and allow it once. Paste one message at a
+time.
 
 ```text
-Use only the viva-local server of the viva plugin. Call export_composite with composite biogears_hemorrhage and show me the whole result. Do not run any simulation, set up the workspace or use a /viva skill.
+For this whole session, use the viva plugin's viva-mcp server for everything on compose-api, and the viva plugin's viva-local server and /viva skills for this workspace and its models. Do not use /viva:remote-run or any other server. Do not install anything or run the workspace's tests. Only run a shell command if I ask for it. Never print a password or token. If a result is not what I say to expect, stop and tell me; do not try another way.
 ```
 
-Then type `/exit`, copy the file to where step 3 would have written it, and run the `curl` comparison
-from step 3:
-
-```bash
-cp <your-workspace-copy>/.pbg/exports/biogears_hemorrhage.pbg <your-workspace-repo>/hemorrhage-10s.pbg
+```text
+Call whoami on the viva plugin's viva-mcp. Show me the result, but replace the value of principal with the word present (or absent if it is empty). Tell me token_source, hosted, base_url and the health result.
 ```
+
+Expect the same as [step 4](#4-start-claude-code-and-check-who-you-are): `token_source` `login`,
+`hosted` false, `base_url` `https://compose.cam.uchc.edu`. **If `token_source` is anything else, run
+nothing**: see [If something goes wrong](#if-something-goes-wrong).
+
+### P4. Write the simulation file
+
+```text
+Use viva-local to call export_composite with composite biogears_hemorrhage. Tell me the path of the file it wrote and summarize what the composite simulates. Do not run anything yet.
+```
+
+The file is `<your-workspace-repo>/.pbg/exports/biogears_hemorrhage.pbg`: the same patient losing
+blood from the right leg that step 3 builds by hand. To learn more about the workspace first, ask
+Claude to use `/viva:explore` (read-only).
+
+### P5. Run it and get the results
+
+```text
+Call list_environments on the viva plugin's viva-mcp and tell me whether viva-biogears is listed. Then call run_simulation with document_path <your-workspace-repo>/.pbg/exports/biogears_hemorrhage.pbg, environment viva-biogears, interval 10 and description "getting started". Then call simulation_detail on the new run and tell me its simulation_id, environment_version.environment, visibility and mine.
+```
+
+Before you allow `run_simulation`, check that the request has only that file, the environment
+`viva-biogears`, the interval 10 and the description. You should get a run ID, environment
+`viva-biogears`, visibility `private` and `mine` true. Then follow it and download it with the last
+two messages of [step 5](#5-run-it-and-get-the-results) (they work the same on the plugin's
+`viva-mcp`; say "the viva plugin's viva-mcp" where they say `viva-mcp-login`), and read the numbers
+with the command there. Expect the same numbers.
 
 ## If something goes wrong
 
@@ -277,17 +333,17 @@ public: leave out your account ID, tokens and anything from your runs that isn't
 
 ## Clean up
 
-Copy any results you want to keep. Then remove the connector:
+Copy any results you want to keep. If you used the connector, remove it:
 
 ```bash
 claude mcp remove --scope user viva-mcp-login
 ```
 
-If you added the plugin, remove it and its catalog from the second folder. A `viva` plugin you had
+If you used the plugin, remove it and its catalog from the workspace folder. A `viva` plugin you had
 before stays installed:
 
 ```bash
-cd <your-workspace-copy> && claude plugin uninstall viva@viva-superpowers --scope local && claude plugin marketplace remove viva-superpowers --scope local
+cd <your-workspace-repo> && claude plugin uninstall viva@viva-superpowers --scope local && claude plugin marketplace remove viva-superpowers --scope local
 ```
 
 **Only if you weren't signed in to compose-api before**, sign out:
@@ -296,5 +352,4 @@ cd <your-workspace-copy> && claude plugin uninstall viva@viva-superpowers --scop
 uvx --from 'compose-api-client[cli]>=0.7.125,<0.8' compose-api auth logout
 ```
 
-Then delete the folders you created for this walkthrough, `<your-workspace-repo>` and, if you made it,
-`<your-workspace-copy>`: only those.
+Then delete the folder you created for this walkthrough, `<your-workspace-repo>`, and only that one.
