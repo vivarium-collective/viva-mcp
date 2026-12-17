@@ -250,18 +250,19 @@ itself, so there is nothing to build by hand.
 
    Type `/mcp`: the plugin's `viva-mcp` and `viva-local` should be connected (on the very first start
    they can take a minute to download; reconnect them there). If you already had the `viva` plugin, it
-   must be 0.36.0 or newer: `claude plugin update viva@viva-superpowers`.
-3. Paste this, and allow each request once after reading it:
+   must be 0.37.0 or newer: `claude plugin update viva@viva-superpowers`.
+3. Type this, and allow each request once after reading it. `/viva:session` checks the sign-in first, then
+   the workspace, and stops with the next step if either check fails:
 
    ```text
-   Use the viva plugin: its viva-mcp server for compose-api, and viva-local and /viva skills for this workspace. Do not install anything or start a public run, and never print a password or token. First call whoami and tell me token_source; if it is not login, stop. Then export the biogears_hemorrhage composite, run it in the viva-biogears environment with interval 10 and description "getting started", wait until it finishes, and read its results table. Tell me the run id, its visibility, and at time 10 the blood volume, blood lost, heart rate and mean arterial pressure.
+   /viva:session export the biogears_hemorrhage composite, run it in the viva-biogears environment with interval 10 and description "getting started", wait until it finishes, and read its results table. Tell me the run id, its visibility, and at time 10 the blood volume, blood lost, heart rate and mean arterial pressure.
    ```
 
 Before you allow `run_simulation`, check that it names the exported file
 (`.pbg/exports/biogears_hemorrhage.pbg`), the environment `viva-biogears` and the interval 10. Expect
 visibility `private`, and at time 10 a blood volume near 5500.21 mL, about 32.17 mL lost, a heart rate
-near 72.37 and a mean arterial pressure near 95.80. If `token_source` isn't `login`, see
-[If something goes wrong](#if-something-goes-wrong).
+near 72.37 and a mean arterial pressure near 95.80. If `/viva:session` stops at the sign-in or the
+workspace check, see [If something goes wrong](#if-something-goes-wrong).
 
 ## If something goes wrong
 
