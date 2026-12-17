@@ -565,6 +565,96 @@ async def test_a_local_run_leaves_the_environment_to_compose_api(monkeypatch, tm
     assert "environment" not in request.url.params
 
 
+#: Production compose-api's answer to GET /registry/environments/registry_env/manifest (0.7.131, 2026-12-15).
+REGISTRY_ENV_MANIFEST = json.loads((Path(__file__).parent / "fixtures" / "registry_env_manifest.json").read_text())
+
+
+def _manifests_through_the_real_client(monkeypatch) -> list[httpx.Request]:
+    """The real compose-api client in place of ``_Compose`` (only the HTTP transport is fake): registry_env's
+    manifest is production's recorded answer; any other name gets compose-api's 404."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.url.raw_path == b"/registry/environments/registry_env/manifest":
+            return httpx.Response(200, json=REGISTRY_ENV_MANIFEST)
+        name = request.url.path.removeprefix("/registry/environments/").removesuffix("/manifest")
+        return httpx.Response(404, json={"detail": f"no environment {name!r}"})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=transport))
+    return sent
+
+
+async def test_environment_manifest_gives_each_class_its_schema_and_ports(monkeypatch):
+    """Falsifies: the tool asks the wrong route, or the real client's parsing of a real compose-api answer
+    loses what a composite is written from (each class's module, name, config schema, ports, description)."""
+    sent = _manifests_through_the_real_client(monkeypatch)
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool("environment_manifest", {"name": "registry_env"})).structured_content
+    assert [r.url.raw_path for r in sent] == [b"/registry/environments/registry_env/manifest"]
+    assert res["environment"] == "registry_env"
+    assert res["manifest"] == REGISTRY_ENV_MANIFEST  # every field, nested schemas and `errors` included
+    copasi = next(k for k in res["manifest"]["components"] if k["name"] == "CopasiUTCStep")
+    assert copasi["config_schema"] and copasi["inputs"] and copasi["outputs"]  # not an empty shell
+
+
+async def test_environment_manifest_passes_on_compose_apis_not_found_and_stays_on_its_route(monkeypatch):
+    """Falsifies: an unknown (or hidden) environment's 404 loses compose-api's reason."""
+    sent = _manifests_through_the_real_client(monkeypatch)
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(ToolError, match="no environment 'nope'"):
+            await c.call_tool("environment_manifest", {"name": "nope"})
+    assert [r.url.raw_path for r in sent] == [b"/registry/environments/nope/manifest"]
+
+
+@pytest.mark.parametrize("name", ["", "a/b", "x" * 129, ".", ".."])
+async def test_environment_manifest_refuses_a_name_that_is_not_one_path_segment(monkeypatch, name):
+    """Falsifies: an empty, slashed, overlong, or dot-only name is sent on (or comes back as the client's
+    misleading "refused to send a request" instead of a bad-argument error). The schema must refuse it first."""
+    sent = _manifests_through_the_real_client(monkeypatch)
+    async with asgi_client(server.mcp) as c:
+        with pytest.raises(ToolError) as refused:
+            await c.call_tool("environment_manifest", {"name": name})
+    assert sent == [] and "refused to send" not in str(refused.value)
+
+
+async def test_a_tokens_catalog_answer_never_reaches_the_anonymous_cache(monkeypatch):
+    """Falsifies: a role holder's answer is stored for everyone when compose-api has not (yet) accepted
+    the token: its check still running, or failed on a 5xx or a timeout (stood in for here). compose-api
+    shows a private repository's environment only to its role holders and answers 404 to anyone else.
+    Also falsifies: the cache stops serving requests without a token, or keys a manifest by tool alone."""
+    import functools
+
+    from compose_api_client.ext import ComposeSession
+
+    sent: list[tuple[str, str | None]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        name = request.url.path.removeprefix("/registry/environments/").removesuffix("/manifest")
+        sent.append((name, request.headers.get("authorization")))
+        if name == "registry_env" or (name == "private-env" and request.headers.get("authorization") == "Bearer holder"):
+            return httpx.Response(200, json={**REGISTRY_ENV_MANIFEST, "environment": {"name": name}})
+        return httpx.Response(404, json={"detail": f"no environment {name!r}"})
+
+    monkeypatch.setattr(server, "ComposeSession", functools.partial(ComposeSession, transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(server, "_token_accepted", lambda: False)
+    server._install_hosted_middleware(server.mcp)
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer holder"}) as holder:
+        res = (await holder.call_tool("environment_manifest", {"name": "private-env"})).structured_content
+        assert res["manifest"]["environment"]["name"] == "private-env"
+    async with asgi_client(server.mcp) as anonymous:
+        with pytest.raises(ToolError, match="no environment 'private-env'"):
+            await anonymous.call_tool("environment_manifest", {"name": "private-env"})
+        for _ in range(2):
+            await anonymous.call_tool("environment_manifest", {"name": "registry_env"})
+    assert sent == [("private-env", "Bearer holder"), ("private-env", None), ("registry_env", None)]
+
+
 async def test_change_simulation_visibility_needs_an_account():
     """Falsifies: an anonymous caller's visibility change reaches compose-api, whose 401 the client words
     as a problem with this session's credentials (none were sent)."""

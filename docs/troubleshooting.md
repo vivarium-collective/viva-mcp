@@ -138,6 +138,15 @@ ends with where the JSON goes wrong. Ask Claude to check the composite and send 
 
 ### compose-api rejected the composite
 
+```{code-block} text
+:class: viva-message
+
+"." is not an environment name
+```
+
+Claude asked for an environment called `.` or `..`. Those are folder names, not environment names: ask Claude to use the name `list_environments` shows, such as `registry_env`.
+
+
 If compose-api finds something wrong with a composite, the message says the request was rejected as
 invalid, followed by compose-api's reasons, one per line starting with `-`: for example a class the
 service doesn't have, or a missing field. Ask Claude to fix those points and send it again. The

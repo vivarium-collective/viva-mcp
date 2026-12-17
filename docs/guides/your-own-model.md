@@ -20,7 +20,7 @@ If you'd use it, say so on the [issue tracker](https://github.com/vivarium-colle
 A composite can use only process and step classes the service has installed. These tools show what's
 available. None of them starts a run.
 
-**The catalog** is the authoritative list. Start here.
+**The catalog** lists every package the service knows of, and how far each has been checked.
 
 > *"What's in the compose-api catalog? Group the entries by curation level."*
 
@@ -39,8 +39,14 @@ BioSimulators environment (the COPASI, Tellurium and VCell solvers, ReaDDy, and 
 you name another environment that includes the classes it uses. The hosted connector never builds a
 new environment for a run: it runs what compose-api already has.
 
-`list_processes` and `list_steps` list the process and step classes registered directly with
-compose-api, with their inputs. `list_simulators` lists every prebuilt simulator setup in full,
+> *"What can I use in registry_env? Show each class's settings and ports."*
+
+Claude uses `environment_manifest`. For each process and step class the environment provides, it gives a
+description, the settings it takes (its configuration) and what it reads and writes (its ports). That is
+what Claude writes your composite from.
+
+`list_processes` and `list_steps` show compose-api's older list of classes, which isn't what the
+environments provide. `list_simulators` lists every prebuilt simulator setup in full,
 including how each was built. The answer is several hundred KB, too much for a chat, so ask Claude to
 summarise it or use the catalog instead.
 
@@ -53,7 +59,7 @@ results ([Read results](read-results.md)). It's the quickest way to see what one
 
 ## Running a composite
 
-Give Claude your composite, or ask Claude to write one from the catalog, and say *"Run it."* Claude passes the file's text to `run_simulation`. You get a simulation id
+Give Claude your composite, or ask Claude to write one from an environment's classes, and say *"Run it."* Claude passes the file's text to `run_simulation`. You get a simulation id
 to follow like any other run ([Check on a run](check-on-a-run.md)).
 
 - **Size.** A composite can be at most {{ document }} of text.

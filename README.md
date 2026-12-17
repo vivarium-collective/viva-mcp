@@ -15,6 +15,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 | `orient` | The connector's playbook (same text as the server's MCP instructions) + every tool's one-line purpose; call first if unsure | — |
 | `whoami` | Who the server is authed as (or anonymous) + service health | `whoami`, `health` |
 | `list_simulators` | The simulators the service can run | `simulators` |
+| `environment_manifest` | One environment's manifest: each process and step class it provides, with its description, config schema and ports (the authoring reference for a composite) | `environment_manifest` |
 | `list_processes` | Registered process-bigraph processes | `processes` |
 | `run_simulation` | Submit a composite: its JSON text as `document`, or (locally) a `document_path`. `environment` names where it runs (default `registry_env` for a run with an account). Detached by default; locally `wait=True` blocks | `submit` / `wait` |
 | `simulation_status` | Poll a run's status | `status` |
@@ -135,11 +136,11 @@ uvx --from 'compose-api-client[cli]' compose-api auth login
 uvx --from 'compose-api-client[cli]' compose-api auth status      # shows the stored login
 
 # 2. Add the connector (user scope, so every Claude Code session has it); `[login]` is what lets it use the login
-claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.5.1' viva-mcp
+claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.5.2' viva-mcp
 ```
 
 Then in a Claude Code session, `whoami` should report `token_source: login`, and `orient` explains the rest.
-`uv run scripts/live_check.py --package 'viva-mcp[login]==0.5.1'` runs the whole round trip against the real compose-api (whoami, a run in
+`uv run scripts/live_check.py --package 'viva-mcp[login]==0.5.2'` runs the whole round trip against the real compose-api (whoami, a run in
 `registry_env`, polling, downloading the results, and the refusal of a composite outside it); run it once
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
@@ -195,7 +196,7 @@ transports). A hosted server shares no filesystem with its callers, so:
   uploading your own composite needs a compose-api account (a bearer token).
 - Requests pass a **rate limit** (anonymous callers share one bucket; a token compose-api has
   accepted gets its own), a server-wide **run budget** counted in compose-api runs, and a
-  **kill switch** for runs; catalog answers are cached for anonymous callers. Every run is
+  **kill switch** for runs; catalog answers are cached for requests without a token. Every run is
   tagged `viva-mcp`. Details: [`deploy/DEPLOY.md`](deploy/DEPLOY.md), "Hosted policy".
 
 Run **locally** (stdio) the connector adds two safeguards (security audit, 15 Dec 2026):
@@ -240,7 +241,7 @@ pytest -q                      # unit tests run offline (compose-api is mocked)
 
 P1 + P2 cover the full run/status/fetch/catalog surface plus observability
 (trace/events), datasets, and registry/core, and 0.2.0 adds curated public-model runs
-— 24 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
+— 25 tools (including `orient`, `read_results_table` and the `visualize_run` MCP Apps prototype), the compose-api surface validated live (anonymously) against `compose.cam.uchc.edu`. A **streamable-HTTP transport** (above) is now built
 in (RFC-0009 P3) with **per-request token passthrough** (each HTTP client authenticates
 as itself), and the connector is bundled in the `viva` plugin for Claude Code / Cowork
 over stdio (P4). 0.2.0 makes the HTTP transport safe to host publicly (see above) and
