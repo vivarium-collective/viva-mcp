@@ -46,14 +46,24 @@ The second command should report a session that is `valid` and `renewable`, and
 
 ## 2. Connect viva-mcp to Claude Code
 
+First download viva-mcp and check its version, so that Claude Code doesn't have to download it when it
+first starts the connector. It can take a minute.
+
+```bash
+uvx --from "viva-mcp[login]==0.5.1" python -c 'import viva_mcp; print(viva_mcp.__version__)'
+```
+
+The last line is `0.5.1`. If it is anything else, or the command fails, stop: the command is safe to
+run again. Now add the connector and check it:
+
 ```bash
 claude mcp remove --scope user viva-mcp-login 2>/dev/null; claude mcp add --scope user viva-mcp-login -- uvx --from "viva-mcp[login]==0.5.1" viva-mcp
 claude mcp get viva-mcp-login
 ```
 
 You should see `Added stdio MCP server viva-mcp-login`, then `Status: ✔ Connected` (or `Not checked`,
-which step 4 settles). This adds the connector, signed in as you, to **every folder on your computer**
-until you remove it ([Clean up](#clean-up)). The name `viva-mcp-login` keeps it apart from the `viva-mcp`
+which step 4 settles). If it says `Failed`, wait a minute and run `claude mcp get viva-mcp-login` again.
+This adds the connector, signed in as you, to **every folder on your computer** until you remove it ([Clean up](#clean-up)). The name `viva-mcp-login` keeps it apart from the `viva-mcp`
 that the `viva` plugin adds.
 
 ## 3. Get the workspace and build the simulation file
@@ -70,12 +80,13 @@ The last line is `27699c7`. Now write the composite (a patient losing blood from
 over ten seconds of simulated time) and compare it with compose-api's own test copy:
 
 ```bash
-cd ~/viva-mcp-guide/viva-biogears && uv run --exclude-newer 2026-12-16T21:35:00Z --python 3.12 python docker/make_document.py ~/viva-mcp-guide/work/hemorrhage-10s.pbg
+cd ~/viva-mcp-guide/viva-biogears && uv run --exclude-newer 2026-12-17T00:05:00Z --python 3.12 python docker/make_document.py ~/viva-mcp-guide/work/hemorrhage-10s.pbg
 curl -fsSL https://raw.githubusercontent.com/biosimulations/compose-api/410aa5df0c3e60770e393f23b7a0565d635aa4b3/compose_api/registry/compliance/viva-biogears/hemorrhage-10s/document.pbg | python3 -I -c 'import json,sys; a=json.load(sys.stdin); b=json.load(open(sys.argv[1])); print("same as the compose-api test copy:", a.get("state", a)==b.get("state", b))' ~/viva-mcp-guide/work/hemorrhage-10s.pbg
 ```
 
-The last line should say `same as the compose-api test copy: True`. (The `viva` plugin can write this
-file for you instead: see [With the viva plugin](#with-the-viva-plugin).)
+The last line should say `same as the compose-api test copy: True`. (`--exclude-newer` makes uv use the
+package versions available on that date, so the file builds the same way later. The `viva` plugin can
+write this file for you instead: see [With the viva plugin](#with-the-viva-plugin).)
 
 ## 4. Start Claude Code and check who you are
 
@@ -145,14 +156,59 @@ Try run_simulation on viva-mcp-login with document_path ~/viva-mcp-guide/work/he
 
 The error names `viva-biogears` and `registry_env`.
 
+## 7. Look around once more
+
+This confirms that your run is kept under your account and, if you did step 6, that the refused run
+made nothing.
+
+```text
+Call list_simulations with mine=true and limit=5 on viva-mcp-login and show me the ids and states. Then call list_environments again and tell me how many environments there are now.
+```
+
+Your run from step 5 is listed as `completed`, there is no newer run, and the number of environments
+hasn't changed since step 5 (unless someone else added one meanwhile). If your run is missing, or a
+newer run you didn't expect is there, stop and [report it](#if-something-goes-wrong).
+
 ## Your own workspace
 
-- Write your composite as a `.pbg` file, or as an `.omex` archive that bundles it with the files it
-  refers to, and give `run_simulation` its path.
-- Name an environment that provides its classes (`list_environments` and `catalog` show them). With
-  none named, viva-mcp uses `registry_env`. No new environment is built for your run.
-- Start Claude Code in the folder where you want results: they are saved in its
-  `.viva-mcp-downloads`.
+[Step 4](#4-start-claude-code-and-check-who-you-are) and [step 5](#5-run-it-and-get-the-results) work
+the same way for any composite: only the file, the environment and the numbers you check change.
+Writing the file is specific to a workspace. compose-api refuses some class addresses that work in a
+local workspace (for example the `local:!` form, which "imports arbitrary modules"), so a composite
+may need converting first; step 3's script does that for viva-biogears, and another workspace needs its
+own way. A person has run the example above end to end (on viva-mcp 0.5.0). The version check in
+step 2 is new, and no other workspace has been tried yet.
+
+1. **Get your composite as a file**: a `.pbg` file, or an `.omex` archive that bundles it with the
+   files it refers to. (With the `viva` plugin, `export_composite` writes one from a workspace: see
+   [With the viva plugin](#with-the-viva-plugin).)
+2. **Find an environment that has every class it uses.** Ask Claude to call `list_environments` and
+   `catalog` on `viva-mcp-login` ([Your own model](your-own-model.md#explore-the-classes-you-can-build-with)
+   explains them). compose-api runs a composite only in an environment that already exists: no new
+   environment is built for your run, and with none named viva-mcp uses `registry_env`.
+3. **Start Claude Code in the folder where you want results**, with `claude --permission-mode manual`
+   as in step 4. Paste the first two messages of step 4, check `token_source` as there, and check that
+   every request names `viva-mcp-login` before you allow it. Downloads are saved in that folder's
+   `.viva-mcp-downloads`.
+4. **Run it**, with your own values in place of the angle brackets:
+
+   ```text
+   Call run_simulation on viva-mcp-login with document_path <full path to your file>, environment <environment from item 2>, interval <how long to simulate> and description "<a few words>". Then call simulation_detail on the new run and tell me its simulation_id, environment_version.environment, visibility and mine.
+   ```
+
+   Before you allow it, check that the request names `viva-mcp-login` and that its `document_path` and
+   `environment` are the values you typed: `run_simulation` sends whatever file it is pointed at to
+   compose-api. You should get visibility `private` and `mine` true.
+5. **Follow the run and download it** with the waiting and `fetch_results` messages of step 5. There
+   are no expected numbers for your own composite: look at the files in `.viva-mcp-downloads`.
+6. **If compose-api refuses the run**, ask Claude to show the exact error. It lists compose-api's
+   reasons, such as an unknown class or a missing field. Fix the composite and try again. Don't let
+   Claude try another way, such as a public run.
+7. **If the run is accepted and then ends in `failed`, `timeout` or `out_of_memory`**, it may have no
+   results to download. Ask for its errors instead ([Why did it fail?](check-on-a-run.md#why-did-it-fail)).
+
+Things to know:
+
 - Your runs are private unless a run call asks for public. Claude is told to ask you before starting a public run. That is an instruction, not a lock, so read
   each run request before you allow it.
 - Without a saved sign-in the connector has no account. See
@@ -197,6 +253,7 @@ cp ~/viva-mcp-guide/biogears-plugin/.pbg/exports/biogears_hemorrhage.pbg ~/viva-
 
 | You see | What to do |
 |---|---|
+| `claude mcp get viva-mcp-login` says `Failed` | viva-mcp may still be starting. Wait a minute and run it again. If it still fails, run the version check in step 2 and report what it prints. |
 | `token_source` is `anonymous` | There is no saved sign-in. Do step 1 again, then restart Claude Code. |
 | `token_source` is `env` | `COMPOSE_API_TOKEN` is set. Quit Claude Code, `unset` it, and start again. |
 | "not signed in … this run would be ANONYMOUS" | There is no saved sign-in (first row). Nothing was submitted. Do step 1 again and restart Claude Code. Don't ask for a public run. |
