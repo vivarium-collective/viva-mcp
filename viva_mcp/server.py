@@ -147,7 +147,7 @@ locally, your `compose-api auth login` (viva-mcp[login]) or COMPOSE_API_TOKEN): 
 run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
 and wiring of classes an existing environment provides. With an account it runs in registry_env \
 (the BioSimulators environment: COPASI, Tellurium and VCell steps) unless `environment` names another \
-from list_environments; no new environment is made for a run. environment_manifest(name) gives \
+from list_environments; no new environment is made for a run, and this server does not build environments (to compose one, use the compose-api CLI or the workbench). environment_manifest(name) gives \
 an environment's classes with their config schemas and ports, to write the composite from; \
 list_environments lists the environments, and catalog each registry entry's curation level.
 
