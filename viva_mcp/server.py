@@ -1340,8 +1340,10 @@ def environment_manifest(name: Annotated[str, Field(min_length=1, max_length=128
     the ``local:!`` form the manifest lists is never accepted. Then run it with
     ``run_simulation(document=..., environment=name)``.
     """
+    if name in (".", ".."):  # one path segment, not a route up the API
+        raise ToolError(f"{name!r} is not an environment name")
     with _session() as s:
-        return {"environment": name, "manifest": _jsonable(s.environment_manifest(name))}
+        return _data({"environment": name, "manifest": _jsonable(s.environment_manifest(name))})
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})

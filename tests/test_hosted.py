@@ -604,22 +604,18 @@ async def test_environment_manifest_gives_each_class_its_schema_and_ports(monkey
 
 
 async def test_environment_manifest_passes_on_compose_apis_not_found_and_stays_on_its_route(monkeypatch):
-    """Falsifies: an unknown (or hidden) environment's 404 loses compose-api's reason, or the name ``..`` (one
-    segment, so the tool's schema lets it through) walks up to another compose-api route. The real client's
-    destination guard refuses to send it."""
+    """Falsifies: an unknown (or hidden) environment's 404 loses compose-api's reason."""
     sent = _manifests_through_the_real_client(monkeypatch)
     async with asgi_client(server.mcp) as c:
         with pytest.raises(ToolError, match="no environment 'nope'"):
             await c.call_tool("environment_manifest", {"name": "nope"})
-        with pytest.raises(ToolError, match="refused to send a request"):
-            await c.call_tool("environment_manifest", {"name": ".."})
     assert [r.url.raw_path for r in sent] == [b"/registry/environments/nope/manifest"]
 
 
-@pytest.mark.parametrize("name", ["", "a/b", "x" * 129])
+@pytest.mark.parametrize("name", ["", "a/b", "x" * 129, ".", ".."])
 async def test_environment_manifest_refuses_a_name_that_is_not_one_path_segment(monkeypatch, name):
-    """Falsifies: an empty, slashed or overlong name is sent on (and comes back as the client's
-    misleading "refused to send a request … anywhere but" instead of a bad-argument error)."""
+    """Falsifies: an empty, slashed, overlong, or dot-only name is sent on (or comes back as the client's
+    misleading "refused to send a request" instead of a bad-argument error). The schema must refuse it first."""
     sent = _manifests_through_the_real_client(monkeypatch)
     async with asgi_client(server.mcp) as c:
         with pytest.raises(ToolError) as refused:
