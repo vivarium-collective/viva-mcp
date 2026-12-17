@@ -13,7 +13,8 @@ This route works today. viva-mcp runs on your computer and talks to compose-api 
 tool. The rest of this guide is about the hosted connector for Claude Science, which isn't live yet.
 
 The example below builds a short simulation from a public workspace, runs it on compose-api and
-downloads the results. To run your own composite instead, see
+downloads the results. The workspace, viva-biogears, is an arbitrary choice: compose-api happens to have
+an environment that runs it. To run your own composite instead, see
 [Your own workspace](#your-own-workspace).
 
 ## Before you start
@@ -21,6 +22,13 @@ downloads the results. To run your own composite instead, see
 - A Mac (Linux and Windows are not tested) with [Claude Code](https://claude.com/claude-code),
   [uv](https://docs.astral.sh/uv/), git, curl, unzip and python3.
 - A compose-api account.
+- A folder for the example workspace, of your choice. In the commands and in the messages you paste
+  into Claude, `<your-workspace-repo>` stands for its path: one that starts with `/` or `~/`, has no
+  spaces and **doesn't exist yet**, for example `~/code/viva-biogears`. The commands create it and add
+  a branch of your own, and [Clean up](#clean-up) deletes it, so never use a folder that holds your
+  own work. Replace the whole `<your-workspace-repo>`, angle brackets included, every time it appears;
+  don't type it as it is. `<your-workspace-copy>`, used only in
+  [With the viva plugin](#with-the-viva-plugin), is a second new folder for a second copy.
 - Keep your account ID (the `Identity:` line), passwords and tokens to yourself, also when you report
   a problem.
 
@@ -68,20 +76,21 @@ that the `viva` plugin adds.
 
 ## 3. Get the workspace and build the simulation file
 
-[viva-biogears](https://github.com/vivarium-collective/viva-biogears) simulates human physiology, and
-compose-api already has an environment that runs it. You work on your own branch.
+[viva-biogears](https://github.com/vivarium-collective/viva-biogears), the arbitrary example, simulates
+human physiology, and compose-api already has an environment that runs it. You clone it into
+`<your-workspace-repo>` and work on your own branch.
 
 ```bash
-mkdir -p ~/viva-mcp-guide/work
-{ [ -d ~/viva-mcp-guide/viva-biogears ] || git clone https://github.com/vivarium-collective/viva-biogears.git ~/viva-mcp-guide/viva-biogears; } && { git -C ~/viva-mcp-guide/viva-biogears switch "$USER/getting-started" 2>/dev/null || git -C ~/viva-mcp-guide/viva-biogears switch -c "$USER/getting-started" 27699c723ffe05e15c06a228d83cacfc3264cc47; } && git -C ~/viva-mcp-guide/viva-biogears rev-parse --short HEAD
+{ [ -d <your-workspace-repo> ] || git clone https://github.com/vivarium-collective/viva-biogears.git <your-workspace-repo>; } && { git -C <your-workspace-repo> switch "$USER/getting-started" 2>/dev/null || git -C <your-workspace-repo> switch -c "$USER/getting-started" 27699c723ffe05e15c06a228d83cacfc3264cc47; } && git -C <your-workspace-repo> rev-parse --short HEAD
 ```
 
 The last line is `27699c7`. Now write the composite (a patient losing blood from the right leg,
-over ten seconds of simulated time) and compare it with compose-api's own test copy:
+over ten seconds of simulated time, saved as `hemorrhage-10s.pbg` in the workspace folder) and compare it
+with compose-api's own test copy:
 
 ```bash
-cd ~/viva-mcp-guide/viva-biogears && uv run --exclude-newer 2026-12-17T00:05:00Z --python 3.12 python docker/make_document.py ~/viva-mcp-guide/work/hemorrhage-10s.pbg
-curl -fsSL https://raw.githubusercontent.com/biosimulations/compose-api/410aa5df0c3e60770e393f23b7a0565d635aa4b3/compose_api/registry/compliance/viva-biogears/hemorrhage-10s/document.pbg | python3 -I -c 'import json,sys; a=json.load(sys.stdin); b=json.load(open(sys.argv[1])); print("same as the compose-api test copy:", a.get("state", a)==b.get("state", b))' ~/viva-mcp-guide/work/hemorrhage-10s.pbg
+cd <your-workspace-repo> && uv run --exclude-newer 2026-12-17T00:05:00Z --python 3.12 python docker/make_document.py <your-workspace-repo>/hemorrhage-10s.pbg
+curl -fsSL https://raw.githubusercontent.com/biosimulations/compose-api/410aa5df0c3e60770e393f23b7a0565d635aa4b3/compose_api/registry/compliance/viva-biogears/hemorrhage-10s/document.pbg | python3 -I -c 'import json,sys; a=json.load(sys.stdin); b=json.load(open(sys.argv[1])); print("same as the compose-api test copy:", a.get("state", a)==b.get("state", b))' <your-workspace-repo>/hemorrhage-10s.pbg
 ```
 
 The last line should say `same as the compose-api test copy: True`. (`--exclude-newer` makes uv use the
@@ -93,7 +102,7 @@ write this file for you instead: see [With the viva plugin](#with-the-viva-plugi
 Say yes if asked whether you trust the folder, and type `/mcp`: `viva-mcp-login` should be connected.
 
 ```bash
-cd ~/viva-mcp-guide/viva-biogears && claude --permission-mode manual
+cd <your-workspace-repo> && claude --permission-mode manual
 ```
 
 Claude Code then asks before it uses a tool. Read each request, check that it names
@@ -121,7 +130,7 @@ Before you allow `run_simulation` below, check that the request has only the fil
 `viva-biogears`, the interval 10 and the description.
 
 ```text
-Call run_simulation on viva-mcp-login with document_path ~/viva-mcp-guide/work/hemorrhage-10s.pbg, environment viva-biogears, interval 10 and description "getting started". Then call simulation_detail on the new run and tell me its simulation_id, environment_version.environment, visibility and mine.
+Call run_simulation on viva-mcp-login with document_path <your-workspace-repo>/hemorrhage-10s.pbg, environment viva-biogears, interval 10 and description "getting started". Then call simulation_detail on the new run and tell me its simulation_id, environment_version.environment, visibility and mine.
 ```
 
 You should get a run ID, environment `viva-biogears`, visibility `private` and `mine` true. The
@@ -139,7 +148,7 @@ The results are saved in the workspace, under `.viva-mcp-downloads`. Read the nu
 second Terminal window:
 
 ```bash
-cd ~/viva-mcp-guide/viva-biogears && unzip -p "$(ls -t .viva-mcp-downloads/simulation_*_results.zip | head -1)" 'results_*.pber' | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d["emitter" if "emitter" in d else list(d)[0]]; f=("time","blood_volume_mL","total_blood_volume_lost_mL","heart_rate_bpm","mean_arterial_pressure_mmHg"); print("rows",len(r)); print("first",{x:r[0].get(x) for x in f}); print("last",{x:r[-1].get(x) for x in f})'
+cd <your-workspace-repo> && unzip -p "$(ls -t .viva-mcp-downloads/simulation_*_results.zip | head -1)" 'results_*.pber' | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d["emitter" if "emitter" in d else list(d)[0]]; f=("time","blood_volume_mL","total_blood_volume_lost_mL","heart_rate_bpm","mean_arterial_pressure_mmHg"); print("rows",len(r)); print("first",{x:r[0].get(x) for x in f}); print("last",{x:r[-1].get(x) for x in f})'
 ```
 
 At time 10, expect a blood volume near 5500.21 mL, about 32.17 mL lost, a heart rate near 72.37 and a
@@ -151,7 +160,7 @@ With no environment named, viva-mcp uses the shared `registry_env`, which can't 
 compose-api refuses the run and nothing starts.
 
 ```text
-Try run_simulation on viva-mcp-login with document_path ~/viva-mcp-guide/work/hemorrhage-10s.pbg and no environment argument at all. I expect compose-api to refuse it. Show me the exact error. If it is accepted instead and you get a simulation_id, stop: show me the id and do not check or download it.
+Try run_simulation on viva-mcp-login with document_path <your-workspace-repo>/hemorrhage-10s.pbg and no environment argument at all. I expect compose-api to refuse it. Show me the exact error. If it is accepted instead and you get a simulation_id, stop: show me the id and do not check or download it.
 ```
 
 The error names `viva-biogears` and `registry_env`.
@@ -171,8 +180,9 @@ newer run you didn't expect is there, stop and [report it](#if-something-goes-wr
 
 ## Your own workspace
 
-[Step 4](#4-start-claude-code-and-check-who-you-are) and [step 5](#5-run-it-and-get-the-results) work
-the same way for any composite: only the file, the environment and the numbers you check change.
+To use another workspace, clone it where the steps clone viva-biogears, and use its folder as
+`<your-workspace-repo>`. [Step 4](#4-start-claude-code-and-check-who-you-are) and
+[step 5](#5-run-it-and-get-the-results) work the same way for any composite: only the file, the environment and the numbers you check change.
 Writing the file is specific to a workspace. compose-api refuses some class addresses that work in a
 local workspace (for example the `local:!` form, which "imports arbitrary modules"), so a composite
 may need converting first; step 3's script does that for viva-biogears, and another workspace needs its
@@ -229,10 +239,10 @@ compose-api sign-in (older ones did not). If you don't want that, build the file
 :::
 
 ```bash
-mkdir -p ~/viva-mcp-guide/work && { [ -d ~/viva-mcp-guide/biogears-plugin ] || git clone https://github.com/vivarium-collective/viva-biogears.git ~/viva-mcp-guide/biogears-plugin; } && git -C ~/viva-mcp-guide/biogears-plugin checkout -q --detach 27699c723ffe05e15c06a228d83cacfc3264cc47 && git -C ~/viva-mcp-guide/biogears-plugin rev-parse --short HEAD
-cd ~/viva-mcp-guide/biogears-plugin && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin marketplace update viva-superpowers && claude plugin install viva@viva-superpowers --scope local && { claude plugin update viva@viva-superpowers --scope user > /dev/null 2>&1; claude plugin list --json | python3 -I -c 'import json,os,sys; [print("Version:", p["version"], "("+p["scope"]+")") for p in json.load(sys.stdin) if p["id"]=="viva@viva-superpowers" and p.get("projectPath") in (None, os.getcwd())]'; }
+{ [ -d <your-workspace-copy> ] || git clone https://github.com/vivarium-collective/viva-biogears.git <your-workspace-copy>; } && git -C <your-workspace-copy> checkout -q --detach 27699c723ffe05e15c06a228d83cacfc3264cc47 && git -C <your-workspace-copy> rev-parse --short HEAD
+cd <your-workspace-copy> && claude plugin marketplace add --scope local vivarium-collective/viva-superpowers && claude plugin marketplace update viva-superpowers && claude plugin install viva@viva-superpowers --scope local && { claude plugin update viva@viva-superpowers --scope user > /dev/null 2>&1; claude plugin list --json | python3 -I -c 'import json,os,sys; [print("Version:", p["version"], "("+p["scope"]+")") for p in json.load(sys.stdin) if p["id"]=="viva@viva-superpowers" and p.get("projectPath") in (None, os.getcwd())]'; }
 uvx 'viva-mcp[login]>=0.5,<0.6' --help > /dev/null && uvx --with 'fastmcp>=4.0' --from 'vivarium-workbench>=0.6.34' vivarium-workbench mcp --help
-cd ~/viva-mcp-guide/biogears-plugin && claude --permission-mode manual
+cd <your-workspace-copy> && claude --permission-mode manual
 ```
 
 Every `Version:` line should say 0.36.0 or higher. In that session, allow only `export_composite` from
@@ -246,7 +256,7 @@ Then type `/exit`, copy the file to where step 3 would have written it, and run 
 from step 3:
 
 ```bash
-cp ~/viva-mcp-guide/biogears-plugin/.pbg/exports/biogears_hemorrhage.pbg ~/viva-mcp-guide/work/hemorrhage-10s.pbg
+cp <your-workspace-copy>/.pbg/exports/biogears_hemorrhage.pbg <your-workspace-repo>/hemorrhage-10s.pbg
 ```
 
 ## If something goes wrong
@@ -277,7 +287,7 @@ If you added the plugin, remove it and its catalog from the second folder. A `vi
 before stays installed:
 
 ```bash
-cd ~/viva-mcp-guide/biogears-plugin && claude plugin uninstall viva@viva-superpowers --scope local && claude plugin marketplace remove viva-superpowers --scope local
+cd <your-workspace-copy> && claude plugin uninstall viva@viva-superpowers --scope local && claude plugin marketplace remove viva-superpowers --scope local
 ```
 
 **Only if you weren't signed in to compose-api before**, sign out:
@@ -286,4 +296,5 @@ cd ~/viva-mcp-guide/biogears-plugin && claude plugin uninstall viva@viva-superpo
 uvx --from 'compose-api-client[cli]>=0.7.125,<0.8' compose-api auth logout
 ```
 
-Then delete `~/viva-mcp-guide`.
+Then delete the folders you created for this walkthrough, `<your-workspace-repo>` and, if you made it,
+`<your-workspace-copy>`: only those.
