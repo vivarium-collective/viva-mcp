@@ -21,6 +21,8 @@ from compose_api_client.auth.models import Identity, SessionRecord
 from compose_api_client.auth.storage import MemoryCredentialStore
 from compose_api_client.auth.sources import SyncStoredSession
 from compose_api_client.ext import AuthError, ComposeSession, StorageError
+from compose_api_client.auth.session import AuthSession
+from compose_api_client.auth.state import SessionState
 from compose_api_client.profiles import load_profile
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -521,3 +523,104 @@ async def test_a_keychain_that_fails_once_does_not_mark_someone_who_never_had_a_
     await _run({"public": True})  # unlocked, nothing stored: an anonymous run (on purpose), as for anyone without a login
     [request] = wire.runs()
     assert "authorization" not in request.headers
+
+
+PUBLISHED_MODEL_RUNS = [("run_biomodel", {"model_id": "BIOMD0000000012"}),
+                        ("run_biosimulations_project", {"project_id": "Repressilator"})]
+
+
+async def _start(tool: str, args: dict) -> str:
+    """The error a published-model run ends in: compose-api's ("probe": it was sent) or this server's refusal."""
+    async with Client(server.mcp) as c:
+        with pytest.raises(ToolError) as error:
+            await c.call_tool(tool, args)
+    return str(error.value)
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+@pytest.mark.parametrize("ending", ["signed out", "renewal refused"])
+async def test_a_login_that_ended_before_a_restart_does_not_become_a_public_run(wire, tool, args, ending):
+    """Falsifies: after a restart, a person whose login ended has published-model runs sent with no credential,
+    so public and not theirs, with nothing said. ``_LOGIN_SEEN`` is in memory only; the client's mark is not."""
+    wire.stdio()
+    if ending == "signed out":
+        store = wire.stored_login()
+        await AuthSession(wire.profile, store).logout()
+    else:
+        store = wire.stored_login(expires_in=timedelta(hours=-1))
+    wire.keychain(store)
+    if ending == "renewal refused":
+        assert "has ended or could not be renewed" in await _start(tool, args)  # the call that finds it out
+        wire.monkeypatch.setattr(server, "_LOGIN_SEEN", False)  # the restart
+    wire.sent.clear()
+    assert await _start(tool, args) == server.LOGIN_ENDED_PUBLIC
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_after_an_ended_login_a_run_the_user_agreed_to_make_public_still_runs(wire, tool, args):
+    """Falsifies: signing out on purpose leaves published models unrunnable, even as an explicitly public run."""
+    store = wire.stored_login()
+    await AuthSession(wire.profile, store).logout()
+    wire.keychain(store)
+    wire.stdio()
+    assert "probe" in await _start(tool, {**args, "visibility": "public"})
+    assert all("authorization" not in r.headers for r in wire.sent) and wire.sent
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_a_machine_that_never_signed_in_still_runs_published_models(wire, tool, args):
+    """Falsifies: the ended-login refusal catches people who never had a login, closing the no-account route."""
+    wire.keychain(MemoryCredentialStore())
+    wire.stdio()
+    assert "probe" in await _start(tool, args)
+    assert wire.sent
+
+
+class FileBackedKeychain:
+    """A keychain stand-in the client does not take for its in-memory store, so it keeps session state in files, as it
+    does with the OS keychain. A new one holds nothing, like a keychain after sign-out."""
+
+    def __init__(self):
+        self.records = {}
+
+    def load(self, binding_key):
+        return self.records.get(binding_key)
+
+    def save(self, binding_key, record):
+        self.records[binding_key] = record
+
+    def delete(self, binding_key):
+        return self.records.pop(binding_key, None) is not None
+
+
+@pytest.mark.parametrize(("tool", "args"), PUBLISHED_MODEL_RUNS)
+async def test_the_ended_login_is_read_from_the_file_a_real_sign_out_leaves(wire, tmp_path, tool, args):
+    """Falsifies: the guard works only with the in-memory state the other tests share, and misses the session file a
+    real sign-out leaves for the next process; or takes a computer with a live login for one whose login ended."""
+    key = wire.profile.binding_key(persistent=True)
+    keychain = FileBackedKeychain()
+    session = AuthSession(wire.profile, keychain)
+    assert session.state.path.is_relative_to(tmp_path)  # never the developer's own session state
+    keychain.save(key, wire.stored_login().load(key).model_copy(update={"generation": 1}))
+    session.state.write(SessionState(generation=1, active=True))
+    wire.keychain(keychain)
+    wire.stdio()
+    assert server._login_has_ended() is False
+    await AuthSession(wire.profile, keychain).logout()
+    wire.keychain(FileBackedKeychain())  # the next process: nothing is shared but the file
+    assert await _start(tool, args) == server.LOGIN_ENDED_PUBLIC
+    assert wire.sent == []
+
+
+async def test_whoami_says_that_a_login_ended(wire):
+    """Falsifies: after a restart, ``whoami`` reports only that no login applies, so neither Claude nor the person
+    learns why a published-model run is now refused."""
+    store = wire.stored_login()
+    await AuthSession(wire.profile, store).logout()
+    wire.keychain(store)
+    wire.stdio()
+    out = await _whoami()
+    assert out["token_source"] == "anonymous"
+    assert "has ended" in out["hint"] and "compose-api auth login" in out["hint"]
+

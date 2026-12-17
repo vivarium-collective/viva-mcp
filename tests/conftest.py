@@ -28,7 +28,7 @@ def _isolate_hosted_state(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_real_credential_store(monkeypatch):
+def _no_real_credential_store(monkeypatch, tmp_path):
     """No test may read the OS keychain: the client opens it through ``open_persistent_store`` unless a test
     injects a store (``open_store=``, tests/test_login.py), so make the unguarded path fail loudly."""
     from compose_api_client.auth import storage
@@ -37,3 +37,7 @@ def _no_real_credential_store(monkeypatch):
         raise AssertionError("a test reached the real credential store: inject one with open_store=")
 
     monkeypatch.setattr(storage, "open_persistent_store", refuse)
+    # The client also keeps session state in files under the home directory; a test that signs out must never
+    # reach the developer's own, which would end their login.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "home" / "state"))

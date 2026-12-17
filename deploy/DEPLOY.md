@@ -234,7 +234,7 @@ with the compose-api/Auth0 work in audit step 7.
 ## Versioning
 
 Pin to a released version: `image: ghcr.io/vivarium-collective/viva-mcp:<X.Y.Z>` (pushed
-by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.5.0**
+by the release workflow from 0.2.0 on), or build from a checked-out tag. Current: **0.5.1**
 (0.2.0: hosted policy and curated public-model tools; 0.3.0: the `orient` tool, request
 addresses kept out of hosted logs, `read_results_table` (a results table's numbers reduced to
 fit one answer), the `visualize_run` MCP Apps prototype, and tool annotations; 0.4.0: connector
@@ -244,7 +244,8 @@ tag run results as untrusted data; 0.5.0: sign-in with a compose-api account and
 `compose-api auth login` (`viva-mcp[login]`), run visibility (`visibility=`,
 `change_simulation_visibility`), download links for public runs only, an access log without
 query strings, where sign-in callbacks carry their code, compose-api's reason for a refusal
-(such as a 404 or 409) passed on to the caller, and a caller without an account told it needs one).
+(such as a 404 or 409) passed on to the caller, and a caller without an account told it needs one; 0.5.1: Claude told to ask before any public run, an ended
+stored login remembered after a restart, table and movie output marked as untrusted data).
 
 ## Listing it
 

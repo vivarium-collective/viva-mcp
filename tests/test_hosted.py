@@ -212,6 +212,16 @@ async def test_hosted_fetch_results_tags_its_content_as_data(monkeypatch):
     assert res["_notice"] == server._DATA_NOTICE
 
 
+@pytest.mark.parametrize(("tool", "args"), [("read_results_table", {"simulation_id": TABLE_RUN}),
+                                            ("visualize_run", {"simulation_id": 5})])
+async def test_hosted_tools_that_return_run_authored_content_tag_it_as_data(tool, args):
+    """Falsifies: a table's names and values, or the file names behind a movie (both written by a run's author, who
+    can be anyone), go back without the ``_notice`` that marks them untrusted data."""
+    async with asgi_client(server.mcp) as c:
+        res = (await c.call_tool(tool, args)).data
+    assert res["_notice"] == server._DATA_NOTICE
+
+
 async def test_fetch_results_inlines_smallest_first_and_picks_named_files(monkeypatch):
     """Falsifies: one large file crowds every other file out of the inline budget, or a caller
     cannot ask for a particular file."""
