@@ -11,9 +11,21 @@ compose-api account ([Getting started](../getting-started.md#step-2-sign-in)).
 
 **What about my own SBML model?** compose-api itself can run an SBML model, or a SED-ML archive, of
 your own, using its [command-line tool](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
-The connector doesn't offer that yet: through Claude you can run published models
-([Run a published model](run-a-published-model.md)) and process-bigraph composites.
-If you'd use it, say so on the [issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
+Through the hosted connector you can run published models
+([Run a published model](run-a-published-model.md)) and process-bigraph composites, but it can't take a model
+file. On your own computer, with viva-mcp running locally (Claude Code), you can bundle a model with your
+composite:
+
+1. Put the composite in a file `spike.pbg`, with the model's `model_source` set to the model's file name, for
+   example `BIOMD0000000012_url.xml`.
+2. Put the SBML file under that same name next to it, and zip both into one archive, `spike.omex`. The file
+   names inside the archive must match what the composite says.
+3. Ask Claude to run the archive with `run_simulation`, passing it as `document_path` and naming an environment
+   from `list_environments`. Ask for the run to be private unless you want it public.
+
+This ran end to end on production (run 14433, private). The compute node gets the model from the archive,
+so it doesn't fetch the model by URL. If you'd use the hosted connector for your own model, say so on the
+[issue tracker](https://github.com/vivarium-collective/viva-mcp/issues).
 
 ## Explore the classes you can build with
 
