@@ -57,6 +57,35 @@ results ([Read results](read-results.md)). It's the quickest way to see what one
 
 > *"Show me task1.pbg from run 14377 and explain its parts."*
 
+## Wiring steps into a workflow
+
+A composite isn't limited to one simulator. Because each piece is a class with ports, you can wire a
+small workflow and run it in one go. `registry_env` provides the building blocks for this besides the
+COPASI/Tellurium/VCell solvers:
+
+- a **simulator** step or process produces a results table (for example `TelluriumUTCStep`,
+  `CopasiUTCStep`);
+- a **comparison** step checks one table against another or against reference data (`ComparisonTool`,
+  `MSEComparison`);
+- a **statistics** step summarises a table (`StatsTool`, `SumOfSquaresTool`);
+- **SED-ML** steps turn results into the standard outputs (`DataGenerators`, `Plots`, `Report`).
+
+So a composite can, in a single run, simulate a model, compare the result against a reference, and
+write a report — not just integrate one model. Ask Claude to read `environment_manifest` for the
+settings and ports of each class, then to wire them:
+
+> *"Using registry_env, write a composite that runs this SBML model with Tellurium and with COPASI,
+> compares the two result tables with MSEComparison, and reports the summary. Then run it."*
+
+Metabolic (dynamic-FBA) workflows wire the same way with **viva-cobra**: a Michaelis–Menten uptake
+process (`MichaelisMentenUptakeProcess`) feeds an FBA step (`FBAStep`) each interval. viva-cobra runs
+through the connector for a signed-in account.
+
+:::{note}
+Each class must be named by its full address, `local:<module>.<Class>` (for example
+`local:viva_cobra.processes.fba.FBAStep`). compose-api refuses the `local:!…` form.
+:::
+
 ## Running a composite
 
 Give Claude your composite, or ask Claude to write one from an environment's classes, and say *"Run it."* Claude passes the file's text to `run_simulation`. You get a simulation id
