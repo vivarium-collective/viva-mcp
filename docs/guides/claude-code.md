@@ -13,9 +13,28 @@ This route works today. viva-mcp runs on your computer and talks to compose-api 
 tool. The rest of this guide is about the hosted connector for Claude Science, which isn't live yet.
 
 The example below builds a short simulation from a public workspace, runs it on compose-api and
-downloads the results. The workspace, viva-biogears, is an arbitrary choice: compose-api happens to have
-an environment that runs it. To run your own composite instead, see
-[Your own workspace](#your-own-workspace).
+downloads the results. The workspace, viva-biogears, is just one example: compose-api runs many kinds
+of model, and the same connector, sign-in and `run → status → fetch` steps work for all of them.
+Through the connector you can run:
+
+- **a published SBML model** from BioModels or BioSimulations, with COPASI, Tellurium or VCell. This
+  needs no workspace and no build step, so it's the quickest way to see a real run — just ask Claude
+  to run a model id ([Run a published model](run-a-published-model.md)).
+- **your own process-bigraph composite**, from a single solver to a multi-step workflow — a simulator
+  wired to comparison, statistics and SED-ML report steps — or a dynamic-FBA (metabolic) model. The
+  example here is one such composite; [Your own workspace](#your-own-workspace) and
+  [Your own model](your-own-model.md) cover the general case.
+- **viva-biogears** (the example here: human physiology) and **viva-pde-particle** (reaction–diffusion),
+  each with its own prepared environment on the service.
+
+compose-api runs a composite only in an environment it already has, and builds none for a run. To see
+what's available and what each process/step class takes, ask Claude to call `list_environments`,
+`catalog` and `environment_manifest`
+([Explore the classes you can build with](your-own-model.md#explore-the-classes-you-can-build-with)) —
+`list_processes`/`list_steps` are an older global list, not an environment's classes. Dynamic-FBA
+(viva-cobra) runs through the connector today. COPASI parameter estimation (viva-copasi) is registered
+on the service but not yet certified by a compliance case, and Cellular-Potts (viva-cpm) is in the
+catalog but not yet runnable through this connector — both are in progress.
 
 There are two ways to do it:
 
@@ -191,6 +210,10 @@ newer run you didn't expect is there, stop and [report it](#if-something-goes-wr
 To use another workspace, clone it where the steps clone viva-biogears, and use its folder as
 `<your-workspace-repo>`. [Step 4](#4-start-claude-code-and-check-who-you-are) and
 [step 5](#5-run-it-and-get-the-results) work the same way for any composite: only the file, the environment and the numbers you check change.
+A composite can be a single solver or a multi-step workflow (for example a simulator wired to
+comparison, statistics and SED-ML report steps), including a dynamic-FBA model with viva-cobra.
+[Your own model](your-own-model.md) covers exploring an environment's classes with
+`environment_manifest` and writing the composite.
 Writing the file is specific to a workspace. compose-api refuses some class addresses that work in a
 local workspace (for example the `local:!` form, which "imports arbitrary modules"), so a composite
 may need converting first; step 3's script does that for viva-biogears, and another workspace needs its
@@ -236,8 +259,12 @@ Things to know:
 ## With the viva plugin
 
 The `viva` plugin gives Claude both halves of the job: viva-mcp for compose-api, and the
-viva-superpowers skills and `viva-local` server for the workspace. Claude writes the simulation file
-itself, so there is nothing to build by hand.
+viva-superpowers skills and `viva-local` server for the workspace. `viva-local` is
+vivarium-workbench's own MCP server (`vwb mcp`); its `export_composite` tool writes a `.pbg` file
+from a composite defined in the workspace, so Claude builds the simulation file itself and there is
+nothing to build by hand. The plugin ships no models of its own — `biogears_hemorrhage` below is a
+composite in the viva-biogears workspace you cloned (the same model step 3 builds by hand as
+`hemorrhage-10s.pbg`); a different workspace would have its own composites, exported the same way.
 
 1. Do [step 1](#1-sign-in-to-compose-api) (sign in) and the clone command of
    [step 3](#3-get-the-workspace-and-build-the-simulation-file).
