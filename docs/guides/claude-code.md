@@ -27,6 +27,8 @@ There are two ways to do it:
   gives compose-api in every folder, with no workspace needed. This route installs viva-mcp from PyPI as a
   connector and builds the simulation file with a command.
 
+The same plugin also works in Claude Desktop: see [In Claude Desktop](#in-claude-desktop).
+
 ## Before you start
 
 - A Mac (Linux and Windows are not tested) with [Claude Code](https://claude.com/claude-code),
@@ -282,6 +284,27 @@ workspace check, see [If something goes wrong](#if-something-goes-wrong).
 The reference run (run 14422) produced a `.pber` file, not a CSV, so `read_results_table` cannot read its
 results. Its values were read from the downloaded zip, which `fetch_results` saves in
 `.viva-mcp-downloads/` inside the workspace.
+
+## In Claude Desktop
+
+The viva plugin works in Claude Desktop too. Add it under **Plugins** as **viva-superpowers**. Its server is
+`viva-mcp`, which Desktop lists as `viva:viva-mcp`. You still need the compose-api sign-in from
+[step 1](#1-sign-in-to-compose-api). Desktop uses that same stored login, so you don't add a connector in
+Desktop's settings.
+
+This has been run end to end: in a Desktop chat, a request for a composite run was submitted under the signed-in
+account, and it came back private, with progress, results and a figure. Run 14436 is an example. It ran a
+vivarium-tyssue sheet relaxation at interval 100, in the environment `mash-66ce760a00`, which the chat named
+from `list_environments` rather than building.
+
+What to know:
+
+- Name the environment you want, and take it from `list_environments`. A run never builds a new one.
+- A run is private unless you ask for it to be public. Approve each tool request as Claude asks for it.
+- Not tested in Desktop: `/viva:session`, the workspace export, and `viva-local`. For those, use Claude Code in
+  the workspace folder, as in [With the viva plugin](#with-the-viva-plugin).
+- Not tested: which version of the plugin Desktop installed. Check it under Plugins before you rely on a
+  specific release.
 
 ## If something goes wrong
 
