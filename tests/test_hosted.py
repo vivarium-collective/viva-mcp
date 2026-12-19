@@ -530,6 +530,19 @@ async def test_a_hosted_run_always_names_its_environment(monkeypatch, args, envi
     assert request.url.params.get("simulator") == simulator
 
 
+async def test_the_switch_never_applies_to_a_hosted_bearer_run(monkeypatch):
+    """Falsifies: with the environment-builds switch on, a hosted run by a caller's bearer token is left to compose-api's
+    inference, which for a signed-in caller makes and builds a mash-up: the switch is for a person's own stored login
+    on their own computer, never another person's credential on a shared server."""
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, "1")
+    sent = _submits_through_the_real_client(monkeypatch)
+    async with asgi_client(server.mcp, headers={"Authorization": "Bearer user-token"}) as c:
+        with pytest.raises(ToolError, match="probe"):
+            await c.call_tool("run_simulation", {"document": DOC})
+    [request] = sent
+    assert request.url.params.get("environment") == "registry_env"
+
+
 async def test_a_signed_in_run_names_its_environment_with_hosted_mode_off(monkeypatch, tmp_path):
     """Falsifies: turning hosted mode off (``VIVA_MCP_HOSTED=0``) on a server whose callers sign in lets
     their runs reach compose-api with no environment named, where inference can build one for them.

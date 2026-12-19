@@ -75,6 +75,8 @@ RUN_TAG = "viva-mcp"
 #: for a signed-in caller that can make and build a new one; a named environment never builds
 #: (docs/mcp-and-builds.md).
 DEFAULT_ENVIRONMENT = "registry_env"
+#: The one switch that lets compose-api make an environment for a run that names none (docs/mcp-and-builds.md).
+ENVIRONMENT_BUILDS_VAR = "VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS"
 
 #: The claim in which compose-api's Auth0 tenant lists a signed-in user's roles (compose-api
 #: ``authentication.py``, ``ROLES_CLAIM``). Only tokens issued to a signed-in user carry it.
@@ -147,7 +149,7 @@ locally, your `compose-api auth login` (viva-mcp[login]) or COMPOSE_API_TOKEN): 
 run_simulation(document=<the composite's `.pbg` JSON text>), the parameters \
 and wiring of classes an existing environment provides. With an account it runs in registry_env \
 (the BioSimulators environment: COPASI, Tellurium and VCell steps) unless `environment` names another \
-from list_environments; no new environment is made for a run, and this server does not build environments (to compose one, use the compose-api CLI or the workbench). environment_manifest(name) gives \
+from list_environments; no new environment is made for a run unless the person turns on VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS on a local stored login, and then compose-api may make one for a run that names none. environment_manifest(name) gives \
 an environment's classes with their config schemas and ports, to write the composite from; \
 list_environments lists the environments, and catalog each registry entry's curation level.
 
@@ -469,6 +471,15 @@ def _data(payload: dict) -> dict:
     return {"_notice": _DATA_NOTICE, **payload}
 
 
+def _may_compose_environment(session: ComposeSession) -> bool:
+    """Whether compose-api may make an environment for this run. Off unless the person sets
+    ``VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS``, and then only for their own stored compose-api login on this computer:
+    never hosted, never a sign-in, a request token, or ``COMPOSE_API_TOKEN``."""
+    if _hosted() or _signed_in() or _caller_token() or os.getenv("COMPOSE_API_TOKEN"):
+        return False
+    return _env_flag(ENVIRONMENT_BUILDS_VAR, False) and _identified(session)
+
+
 def _allow_anonymous(public: bool) -> bool:
     """Whether an anonymous (public) run is permitted: the caller opted in for this call,
     or the operator set ``VIVA_MCP_ALLOW_ANONYMOUS`` for this deployment."""
@@ -768,8 +779,9 @@ def run_simulation(
     ``environment`` names the environment to run in (``list_environments`` lists them, with the
     registry entries each holds). A run with an account (a hosted server, sign-in, a token, or a stored
     ``compose-api auth login``) and none named runs in ``registry_env``, the BioSimulators environment
-    (COPASI, Tellurium and VCell steps, ReaDDy, SED-ML tools); name another to use its classes. No new
-    environment is made for such a run: use one that exists.
+    (COPASI, Tellurium and VCell steps, ReaDDy, SED-ML tools); name another to use its classes. A run may
+    make a new environment only when the person has turned on ``VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS`` on a
+    local stored login; otherwise no new environment is made: use one that exists.
 
     Running without an account (no sign-in, no ``COMPOSE_API_TOKEN`` and no stored ``compose-api auth
     login``) makes the run **anonymous and its results public** — visible to anyone. The connector
@@ -839,7 +851,8 @@ def run_simulation(
                 # and builds one for a document no environment covers (docs/mcp-and-builds.md). Any credential
                 # counts (sign-in, a bearer token, COMPOSE_API_TOKEN, a stored compose-api login), and it is the
                 # session that submits which says so.
-                environment = DEFAULT_ENVIRONMENT
+                if not _may_compose_environment(s):
+                    environment = DEFAULT_ENVIRONMENT
             experiment = s.submit(
                 doc,
                 simulator=simulator,

@@ -266,7 +266,7 @@ What it does
 
 You can give
 : The composite (at most {{ document }}); optionally how long to simulate, a description, and the
-  environment to run in, by name (otherwise `registry_env`, the BioSimulators environment); whether
+  environment to run in, by name (otherwise `registry_env`, the BioSimulators environment, unless this computer's owner turned on the environment-builds switch; see the design note); whether
   the run is public (private if you don't say).
 
 Good to know
