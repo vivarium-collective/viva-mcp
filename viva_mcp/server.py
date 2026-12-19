@@ -118,7 +118,7 @@ COMPUTE_TOOLS = frozenset({"run_simulation", "run_biosimulations_project", "run_
 FETCH_TOOLS = frozenset({"fetch_results", "fetch_dataset", "read_results_table", "visualize_run"})
 
 #: Tools whose answer is the same for every anonymous caller: cached for anonymous requests only.
-CATALOG_TOOLS = ("list_simulators", "list_processes", "list_steps", "catalog", "list_environments", "environment_manifest")
+CATALOG_TOOLS = ("list_simulators", "catalog", "list_environments", "environment_manifest")
 
 logger = logging.getLogger("viva_mcp")
 
@@ -733,19 +733,15 @@ def whoami() -> dict:
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def list_simulators() -> dict:
-    """List the simulators compose-api can run (the run catalog)."""
-    with _session() as s:
-        return {"simulators": _jsonable(s.simulators())}
+    """compose-api's older list of simulator container versions (/core/simulator/list, deprecated).
 
-
-@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
-def list_processes() -> dict:
-    """compose-api's older registry of process classes (/core), not what its environments provide.
-
-    To write a composite, read ``environment_manifest`` for the environment it will run in instead.
+    Each is a container recipe known only by its hash and database id, and the answer runs to several
+    hundred KB. It gives no name for ``run_simulation``'s ``simulator``: that takes a prebuilt
+    environment's name, the ``simulator`` field of a ``list_environments`` entry. To choose where a run
+    goes, use ``list_environments``.
     """
     with _session() as s:
-        return {"processes": _jsonable(s.processes())}
+        return {"simulators": _jsonable(s.simulators())}
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True})
@@ -1346,16 +1342,6 @@ def environment_manifest(name: Annotated[str, Field(min_length=1, max_length=128
         return _data({"environment": name, "manifest": _jsonable(s.environment_manifest(name))})
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
-def list_steps() -> dict:
-    """compose-api's older registry of step classes (/core), not what its environments provide.
-
-    To write a composite, read ``environment_manifest`` for the environment it will run in instead.
-    """
-    with _session() as s:
-        return {"steps": _jsonable(s.steps())}
-
-
 # ---- curated public models (BioSimulations / BioModels): runnable without an account ----
 
 
@@ -1495,7 +1481,6 @@ _TOOLS = (
     orient,
     whoami,
     list_simulators,
-    list_processes,
     run_simulation,
     simulation_status,
     fetch_results,
@@ -1511,7 +1496,6 @@ _TOOLS = (
     catalog,
     list_environments,
     environment_manifest,
-    list_steps,
     search_biosimulations,
     run_biosimulations_project,
     search_biomodels,

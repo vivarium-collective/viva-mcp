@@ -16,7 +16,7 @@ changes, watch the project's [releases on GitHub](https://github.com/vivarium-co
 | Results and datasets in the chat, with download links for public runs | `fetch_results`, `list_datasets`, `fetch_dataset`, `change_simulation_visibility` | {bdg-success}`Built` |
 | Results tables' numbers in the chat, for plots and summaries | `read_results_table` | {bdg-success}`Built` |
 | A spatial run played as a movie in the chat | `visualize_run` | {bdg-secondary}`Prototype` |
-| Explore the classes you can build composites from | `catalog`, `list_environments`, `environment_manifest`, `list_processes`, `list_steps`, `list_simulators` | {bdg-success}`Built` |
+| Explore the classes you can build composites from | `catalog`, `list_environments`, `environment_manifest` | {bdg-success}`Built` |
 | Fair-use limits and safeguards | [Limits](reference/limits.md) | {bdg-success}`Built` |
 | A built-in guide Claude can read | `orient` | {bdg-success}`Built` |
 | Listed in Claude's connector directory | Find it by name in Claude and add it in one click | {bdg-secondary}`Planned` |

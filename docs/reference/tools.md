@@ -303,23 +303,13 @@ You can give
 Ask
 : *"What can I use in registry_env? Show each class's settings and ports."*
 
-### `list_processes`
-
-What it does
-: compose-api's older list of process classes. It isn't what the environments provide: use
-  `environment_manifest` to see what you can put in a composite.
-
-### `list_steps`
-
-What it does
-: compose-api's older list of step classes. It isn't what the environments provide: use
-  `environment_manifest` to see what you can put in a composite.
-
 ### `list_simulators`
 
 What it does
-: Every prebuilt simulator setup the service knows, in full, including how each was built.
+: compose-api's older list of simulator versions, each the full recipe for a container, known only by a
+  hash and a database ID. compose-api has marked this list deprecated: it still answers, but it is due to
+  be removed.
 
 Good to know
-: The answer is several hundred KB, too large to be useful in a chat. Ask Claude to summarise it, or use
-  `catalog` instead.
+: The answer is several hundred KB, too large to be useful in a chat, and it doesn't give the names a run
+  uses. To choose where a run goes, ask Claude to list the environments (`list_environments`).
