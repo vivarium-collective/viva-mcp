@@ -624,3 +624,109 @@ async def test_whoami_says_that_a_login_ended(wire):
     assert out["token_source"] == "anonymous"
     assert "has ended" in out["hint"] and "compose-api auth login" in out["hint"]
 
+
+
+@pytest.mark.parametrize("value", [None, "0"], ids=["unset", "off"])
+async def test_the_environment_switch_is_off_unless_the_person_turns_it_on(wire, monkeypatch, value):
+    """Falsifies: a stored login's run leaves the environment to compose-api (which makes and builds a mash-up for a
+    signed-in caller, compose-api simulation router D7.1/7b) while ``VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS`` is unset or
+    off: the default must keep naming registry_env."""
+    if value is not None:
+        monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, value)
+    wire.keychain(wire.stored_login())
+    wire.stdio()
+    await _run()
+    [request] = wire.runs()
+    assert request.url.params.get("environment") == "registry_env"
+
+
+async def test_the_switch_lets_a_stored_login_leave_the_environment_to_compose_api(wire, monkeypatch):
+    """Falsifies: with the switch on, a run as the local stored login still names registry_env (the opt-in does
+    nothing), or the token or the environment is changed on the way."""
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, "1")
+    wire.keychain(wire.stored_login())
+    wire.stdio()
+    await _run()
+    [request] = wire.runs()
+    assert "environment" not in request.url.params
+    assert request.headers["authorization"] == f"Bearer {STORED}"
+
+
+@pytest.mark.parametrize("case", ["env-token", "no-login"])
+async def test_the_switch_never_lets_a_token_or_an_anonymous_caller_make_an_environment(wire, monkeypatch, case):
+    """Falsifies: the switch applies to a caller whose credential is ``COMPOSE_API_TOKEN`` (not the person's own
+    stored login), or to an anonymous caller: compose-api would then make and build an environment for a credential
+    nobody on this machine chose to spend."""
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, "1")
+    wire.stdio()
+    if case == "env-token":
+        wire.keychain(wire.stored_login())
+        monkeypatch.setenv("COMPOSE_API_TOKEN", ENV_TOKEN)
+        args: dict = {}
+    else:
+        wire.keychain(MemoryCredentialStore())  # nothing stored
+        args = {"public": True}  # anonymous on purpose: without it the run is refused
+    await _run(args)
+    [request] = wire.runs()
+    if case == "env-token":
+        assert request.url.params.get("environment") == "registry_env"
+    else:  # anonymous: no environment is named, and compose-api refuses to infer one for a caller with no account
+        assert "environment" not in request.url.params
+        assert "authorization" not in request.headers
+
+
+def test_the_switch_is_refused_for_hosted_and_signed_in_callers(monkeypatch):
+    """Falsifies: a hosted server, or a signed-in (sign-in or request-token) caller, takes the switch: those callers
+    are other people's credentials on a shared server, never this machine's stored login. Unit-level: the decision
+    itself, with the stored login otherwise in place."""
+    from types import SimpleNamespace
+
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, "1")
+    monkeypatch.delenv("COMPOSE_API_TOKEN", raising=False)  # the shell's token would refuse the stored login
+    stored = SimpleNamespace(tokens=object())
+    monkeypatch.setattr(server, "_caller_token", lambda: None)
+    monkeypatch.setattr(server, "_signed_in", lambda: False)
+    monkeypatch.setattr(server, "_hosted", lambda: False)
+    assert server._may_compose_environment(stored) is True
+    monkeypatch.setattr(server, "_hosted", lambda: True)
+    assert server._may_compose_environment(stored) is False
+    monkeypatch.setattr(server, "_hosted", lambda: False)
+    monkeypatch.setattr(server, "_signed_in", lambda: True)
+    assert server._may_compose_environment(stored) is False
+    monkeypatch.setattr(server, "_signed_in", lambda: False)
+    monkeypatch.setattr(server, "_caller_token", lambda: "request-token")
+    assert server._may_compose_environment(stored) is False
+
+
+@pytest.mark.parametrize(
+    ("value", "on"),
+    [("1", True), ("true", True), ("YES", True), (" on ", True), ("0", False), ("false", False), ("", False), ("maybe", False)],
+)
+def test_the_switch_reads_its_value_as_documented(monkeypatch, value, on):
+    """Falsifies: the switch reads a value the docs do not list (or misses one they do), so a person who sets it
+    gets no effect, or one who does not gets a build. Listed: 1, true, yes, on (case-insensitive, spaces ignored)."""
+    from types import SimpleNamespace
+
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, value)
+    monkeypatch.delenv("COMPOSE_API_TOKEN", raising=False)
+    monkeypatch.setattr(server, "_caller_token", lambda: None)
+    monkeypatch.setattr(server, "_signed_in", lambda: False)
+    monkeypatch.setattr(server, "_hosted", lambda: False)
+    assert server._may_compose_environment(SimpleNamespace(tokens=object())) is on
+
+
+@pytest.mark.parametrize(
+    ("args", "environment", "simulator"),
+    [({"environment": "mash-034e5f30bb"}, "mash-034e5f30bb", None), ({"simulator": "viva-biogears"}, None, "viva-biogears")],
+    ids=["environment-named", "simulator-named"],
+)
+async def test_the_switch_passes_a_named_environment_through_unchanged(wire, monkeypatch, args, environment, simulator):
+    """Falsifies: with the switch on, a run that names an environment or a simulator is changed on the way (the
+    named one replaced, or registry_env added beside a simulator, which compose-api refuses as a disagreement)."""
+    monkeypatch.setenv(server.ENVIRONMENT_BUILDS_VAR, "1")
+    wire.keychain(wire.stored_login())
+    wire.stdio()
+    await _run(args)
+    [request] = wire.runs()
+    assert request.url.params.get("environment") == environment
+    assert request.url.params.get("simulator") == simulator

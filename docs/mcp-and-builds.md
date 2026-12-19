@@ -7,7 +7,8 @@ production), compose-api-client 0.7.126 (viva-mcp's installed client), and produ
 ## The scope
 
 The hosted MCP runs **JSON composites (parameters and wiring) of processes that an existing environment
-already provides**, plus the curated BioModels/BioSimulations runs. It never creates or builds an environment.
+already provides**, plus the curated BioModels/BioSimulations runs. It never creates or builds an environment, except through the one opt-in
+below, which a person turns on for their own local login.
 New code (student and builder versions, user builds, mash-ups of new entry sets) reaches compose-api through
 the workbench and compose-api's own paths, under a separate secure-build design, not
 through the MCP.
@@ -69,12 +70,40 @@ builds: `_named_environment` (`simulation.py:78`) resolves a declared environmen
 400 "No environment X is offered here.", and the run skips inference because `named` is true (`:356`). With nothing
 named, viva-mcp names `registry_env` on a hosted server, and whenever any compose-api credential is in effect, hosted
 or not: sign-in, a bearer token, `COMPOSE_API_TOKEN`, or (stdio, `viva-mcp[login]`) the login the compose-api CLI
-stored (`_hosted() or _signed_in()` or the session that submits carries a credential). A caller may name any environment that exists
+stored (the one exception is the opt-in below, which a person may turn on for that stored login) (`_hosted() or _signed_in()` or the session that submits carries a credential). A caller may name any environment that exists
 (`list_environments`).
 
 A local anonymous run is left as it was: compose-api infers its environment from the document's classes, and it
-makes and builds one only for a signed-in caller. A local run with an account is not: it names `registry_env` like
-any other, so the MCP cannot be used to start a build that the compose-api CLI could (the agreed scope: prebuilt environments only).
+makes and builds one only for a signed-in caller. A local run with an account is not, by default: it names `registry_env` like any other (the agreed
+scope: prebuilt environments only). The opt-in below is the one exception, and it is off unless set.
+
+## The opt-in (`VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS`)
+
+Set to `1` (or `true`, `yes`, `on`), it stops viva-mcp naming `registry_env` for a run that names no environment,
+so compose-api infers one: for a signed-in caller it makes a mash-up of the entries the document needs and builds
+it in the background (route A above). It applies only when all of these hold (`_may_compose_environment`,
+`viva_mcp/server.py`):
+
+- the server runs on stdio (not hosted), with no sign-in and no request token;
+- no `COMPOSE_API_TOKEN` is set (the person's own stored `compose-api auth login` is the credential);
+- the run names no environment and no `simulator`.
+
+The switch reads its value as `1`, `true`, `yes` or `on` (case-insensitive, surrounding spaces ignored); anything else
+is off.
+
+Anything else keeps `registry_env`, except an anonymous local run, which names no environment at all (as before the
+switch existed). compose-api refuses to make an environment for an anonymous caller (401, when nothing covers the
+run's classes), so an anonymous run cannot build whether or not the switch is set.
+
+What it costs, and what is not built yet: every new combination is a build on the shared cluster; a failed
+combination leaves a half-made entry in the shared registry list; compose-api has no per-user or per-day limit on
+these builds; compose-api allows at most two mash-up builds under way at once, across all users
+(`MAX_MASH_UP_BUILDS`, `compose_api/environments/lifecycle.py:29`), so one user's builds can make another user's
+inferred run fail with 429 until one finishes; and no review of a composed entry exists before others can use it.
+The switch is a process setting, so whatever starts the stdio server decides it; each run then needs no further
+confirmation. Those are the gaps the opt-in
+accepts by being set. The owners (Eran, Jim) have not been asked for the scope change; this switch is the
+person's own choice on their own machine.
 
 What would have to be true before the MCP ever exposed a build of kind A or B:
 the secure remote-build design (sandboxing, who may build, what is reviewed, a quota) is done and running for the
