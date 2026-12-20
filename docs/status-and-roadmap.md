@@ -81,7 +81,7 @@ viva-superpowers project), in four phases:
 2. **The full set of tools.** Built.
 3. **A hosted version Claude can reach over the internet.** Built, with sign-in; not live yet.
 4. **Bundled with the Vivarium Collective's plugin for Claude Code.** Built: the plugin, from version
-   0.36.0, bundles viva-mcp 0.5.2 from version 0.38.1 ([Other ways to use it](other-ways.md)).
+   0.36.0, bundles viva-mcp 0.6 from version 0.38.2 ([Other ways to use it](other-ways.md)).
 
 The source code is at
 [github.com/vivarium-collective/viva-mcp](https://github.com/vivarium-collective/viva-mcp).

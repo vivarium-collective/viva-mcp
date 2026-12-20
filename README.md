@@ -133,11 +133,11 @@ uvx --from 'compose-api-client[cli]' compose-api auth login
 uvx --from 'compose-api-client[cli]' compose-api auth status      # shows the stored login
 
 # 2. Add the connector (user scope, so every Claude Code session has it); `[login]` is what lets it use the login
-claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.5.2' viva-mcp
+claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.6.1' viva-mcp
 ```
 
 Then in a Claude Code session, `whoami` should report `token_source: login`, and `orient` explains the rest.
-`uv run scripts/live_check.py --package 'viva-mcp[login]==0.5.2'` runs the whole round trip against the real compose-api (whoami, a run in
+`uv run scripts/live_check.py --package 'viva-mcp[login]==0.6.1'` runs the whole round trip against the real compose-api (whoami, a run in
 `registry_env`, polling, downloading the results, and the refusal of a composite outside it); run it once
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
