@@ -49,7 +49,8 @@ Claude uses `catalog`. Each entry is a software package that provides process an
 Claude uses `list_environments`. On the hosted connector a composite runs in `registry_env`, the
 BioSimulators environment (the COPASI, Tellurium and VCell solvers, ReaDDy, and SED-ML tools), unless
 you name another environment that includes the classes it uses. The hosted connector never builds a
-new environment for a run: it runs what compose-api already has.
+new environment for a run: it runs what compose-api already has. On your own computer, a run may build one only
+if you turn on the switch described in [Building a new environment](#building-a-new-environment-opt-in).
 
 > *"What can I use in registry_env? Show each class's settings and ports."*
 
@@ -92,6 +93,31 @@ Claude, not a lock. So if your work is unpublished, say so before it tries:
 
 not signed in (no COMPOSE_API_TOKEN, and no stored compose-api login for this server): this run would be ANONYMOUS and its results PUBLIC — anyone could see them. Set COMPOSE_API_TOKEN, or run `compose-api auth login` (needs viva-mcp[login]), to run as yourself, or, only if the user agrees this run may be public, pass public=True.
 ```
+
+## Building a new environment (opt-in)
+
+When no environment includes every class your composite uses, compose-api can make one: a mash-up of the entries
+your composite needs, built in the background. This is off by default. It needs all of these:
+
+- you run viva-mcp on your own computer (not the hosted connector), signed in with your own stored
+  `compose-api auth login`;
+- the server has `VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS` set to `1`, `true`, `yes` or `on`;
+- no sign-in, request token or `COMPOSE_API_TOKEN` is in effect for that server;
+- the run names no environment and no simulator, so compose-api chooses.
+
+Set it on your own server entry, for example:
+
+```bash
+claude mcp add --scope user viva-mcp-build -e VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS=1 -- uvx --from 'viva-mcp[login]==0.6.1' viva-mcp
+```
+
+What a build costs, and what has no limit yet:
+
+- Each new combination of entries is a build on the shared compute cluster. A build that fails leaves a
+  half-made entry in the shared list of environments.
+- compose-api runs at most two mash-up builds at once, across all users. While two are under way, another
+  person's inferred run can fail with an "environments are being made already" error until one finishes.
+- There is no per-user or per-day limit on builds, and no review of a new environment before others can use it.
 
 ## Your account
 

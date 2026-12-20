@@ -263,7 +263,7 @@ Choose the route by where you work:
 
    Type `/mcp`: the plugin's `viva-mcp` and `viva-local` should be connected (on the very first start
    they can take a minute to download; reconnect them there). If you already had the `viva` plugin, it
-   must be 0.38.1 or newer: `claude plugin update viva@viva-superpowers`.
+   must be 0.38.2 or newer: `claude plugin update viva@viva-superpowers`.
 
    Install the plugin in the clone from step 3, not in a studies folder or any other folder without a
    simulation package. `/viva:session` stops there, and so does `viva-local`: it finds composites only in the
@@ -299,7 +299,8 @@ from `list_environments` rather than building.
 
 What to know:
 
-- Name the environment you want, and take it from `list_environments`. A run never builds a new one.
+- Name the environment you want, and take it from `list_environments`. A run never builds a new one unless you
+  turn on the environment-builds switch on your own login; see [Your own model](your-own-model.md#building-a-new-environment-opt-in).
 - A run is private unless you ask for it to be public. Approve each tool request as Claude asks for it.
 - Not tested in Desktop: `/viva:session`, the workspace export, and `viva-local`. For those, use Claude Code in
   the workspace folder, as in [With the viva plugin](#with-the-viva-plugin).
