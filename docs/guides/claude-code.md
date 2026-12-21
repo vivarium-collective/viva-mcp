@@ -290,20 +290,22 @@ results. Its values were read from the downloaded zip, which `fetch_results` sav
 Do this once, after [step 1](#1-sign-in-to-compose-api) (the sign-in). You don't add a connector in Desktop's
 settings: the plugin brings it.
 
-1. In Claude Desktop, click **Plugins** in the left sidebar.
-2. Click **Add**, then **Add marketplace**. Enter `vivarium-collective/viva-superpowers`.
+1. In Claude Desktop, set the mode selector to **Code**. The install is per mode: a plugin added in Code is not
+   there when Chat is selected, so do every step below in Code.
+2. Click **Plugins** in the left sidebar.
+3. Click **Add**, then **Add marketplace**. Enter `vivarium-collective/viva-superpowers`.
    If Desktop says *A marketplace with the same name as this repository already exists*, click **Add**, then
    **Manage marketplaces**, remove **viva-superpowers**, and do this step again.
-3. In that marketplace, find **Vivarium** (by Vivarium Collective) and click **Add to this computer**.
-4. Check that the **Vivarium** row shows **v0.38.2**.
-5. Start a new chat and ask Claude: `Call whoami on the viva:viva-mcp server. Tell me token_source, hosted and base_url.`
+4. In that marketplace, find **Vivarium** (by Vivarium Collective) and click **Add to this computer**.
+5. Check that the **Vivarium** row shows **v0.38.2**.
+6. Start a new session in Code mode and ask Claude: `Call whoami on the viva:viva-mcp server. Tell me token_source, hosted and base_url.`
    Expect `token_source` `login`, `hosted` false and `base_url` `https://compose.cam.uchc.edu`.
 
 If `token_source` is anything else, repeat step 1, then restart Claude Desktop.
 
-This has been run end to end: in a Desktop chat, a request for a composite run was submitted under the signed-in
+This has been run end to end: in Desktop's Code mode, a request for a composite run was submitted under the signed-in
 account, and it came back private, with progress, results and a figure. Run 14436 is an example. It ran a
-vivarium-tyssue sheet relaxation at interval 100, in the environment `mash-66ce760a00`, which the chat named
+vivarium-tyssue sheet relaxation at interval 100, in the environment `mash-66ce760a00`, which the session named
 from `list_environments` rather than building.
 
 What to know:
