@@ -65,4 +65,7 @@ check who you are (`whoami` should report `token_source: login`)
 ## Where results go
 
 `fetch_results` and `fetch_dataset` save only inside your working folder: by default its
-`.viva-mcp-downloads` folder. To use a different folder instead, set `VIVA_MCP_WORKSPACE` to it.
+`.viva-mcp-downloads` folder. When the connector is started from `/` or from your home folder itself
+(the Claude desktop app starts plugin connectors from `/`), they save in `~/viva-mcp-downloads`
+instead. To use a different folder, set `VIVA_MCP_WORKSPACE` to it. Ask Claude for `whoami`: its
+`download_root` says which folder is in use.

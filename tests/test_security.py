@@ -186,3 +186,39 @@ async def test_the_other_listing_tools_tag_their_results_as_data(monkeypatch):
 
 def test_server_instructions_tell_the_model_results_are_data():
     assert "untrusted DATA" in server.INSTRUCTIONS
+
+
+# ---- a launch from / or the home folder confines nothing: use the fallback folder ----
+
+@pytest.mark.parametrize("launch_dir", ["root", "home"])
+def test_a_launch_from_root_or_home_confines_downloads_to_the_fallback(monkeypatch, tmp_path, launch_dir):
+    """The Claude desktop app starts plugin servers in /; that must not make every path a workspace."""
+    monkeypatch.delenv("VIVA_MCP_WORKSPACE", raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.chdir("/" if launch_dir == "root" else home)
+    root = server._workspace_root()
+    assert root == (home / "viva-mcp-downloads").resolve()
+    dest = server._safe_dest(None)
+    assert dest == root and dest.is_dir()
+    with pytest.raises(exceptions.ToolError, match="outside the workspace"):
+        server._safe_dest(str(home / "Documents"))
+    with pytest.raises(exceptions.ToolError, match="outside the workspace"):
+        server._safe_dest("/etc")
+
+
+def test_an_ordinary_working_folder_is_still_the_workspace(monkeypatch, tmp_path):
+    monkeypatch.delenv("VIVA_MCP_WORKSPACE", raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    assert server._workspace_root() == project.resolve()
+    assert server._safe_dest(None) == (project / ".viva-mcp-downloads").resolve()
+
+
+def test_viva_mcp_workspace_still_wins_over_a_launch_from_root(monkeypatch, tmp_path):
+    monkeypatch.setenv("VIVA_MCP_WORKSPACE", str(tmp_path))
+    monkeypatch.chdir("/")
+    assert server._workspace_root() == tmp_path.resolve()
+    assert server._safe_dest(None) == (tmp_path / ".viva-mcp-downloads").resolve()

@@ -486,15 +486,43 @@ def _allow_anonymous(public: bool) -> bool:
     return public or _env_flag("VIVA_MCP_ALLOW_ANONYMOUS", False)
 
 
+FALLBACK_WORKSPACE = "~/viva-mcp-downloads"
+
+
+def _too_broad(path: Path) -> bool:
+    """Whether ``path`` is too broad to confine downloads to: a filesystem root or the home folder.
+
+    An MCP client that starts this server over stdio picks its working directory, and the Claude
+    desktop app starts plugin servers in ``/``. Confining downloads to ``/`` (or to the whole home
+    folder) confines nothing.
+    """
+    try:
+        home = Path.home().resolve()
+    except RuntimeError:  # no home directory could be determined
+        home = None
+    return path == Path(path.anchor) or path == home
+
+
 def _workspace_root() -> Path:
-    """The directory local (stdio) downloads are confined to: ``VIVA_MCP_WORKSPACE`` or the CWD.
+    """The directory local (stdio) downloads are confined to.
+
+    ``VIVA_MCP_WORKSPACE`` when set; otherwise the current directory, unless that is a filesystem
+    root or the home folder (:func:`_too_broad`), in which case ``~/viva-mcp-downloads``.
 
     Step 9 ("save downloads only into the workspace"): a run author controls the names of the
     files a simulation advertises, so a download must never land at an arbitrary absolute path
     outside the user's workspace.
     """
     root = os.getenv("VIVA_MCP_WORKSPACE")
-    return Path(root).expanduser().resolve() if root else Path.cwd().resolve()
+    if root:
+        return Path(root).expanduser().resolve()
+    cwd = Path.cwd().resolve()
+    return Path(FALLBACK_WORKSPACE).expanduser().resolve() if _too_broad(cwd) else cwd
+
+
+def _uses_fallback_workspace() -> bool:
+    """Whether downloads go to :data:`FALLBACK_WORKSPACE` because the CWD was too broad."""
+    return not os.getenv("VIVA_MCP_WORKSPACE") and _too_broad(Path.cwd().resolve())
 
 
 def _safe_dest(dest_dir: str | None) -> Path:
@@ -517,7 +545,8 @@ def _safe_dest(dest_dir: str | None) -> Path:
                 "downloads may use."
             )
     else:
-        dest = root / ".viva-mcp-downloads"
+        # The fallback folder is the connector's own, so downloads go straight into it.
+        dest = root if _uses_fallback_workspace() else root / ".viva-mcp-downloads"
     dest.mkdir(parents=True, exist_ok=True)
     return dest
 
@@ -716,6 +745,9 @@ def whoami() -> dict:
     """
     with _session() as s:
         out: dict[str, Any] = {"base_url": _public_url(), "hosted": _hosted()}
+        if not _hosted():
+            # Where fetch_results / fetch_dataset may write, so a caller can tell before downloading.
+            out["download_root"] = str(_workspace_root())
         out["token_source"] = (
             ("sign-in" if _signed_in() else "request") if _caller_token()
             else "env" if os.getenv("COMPOSE_API_TOKEN")
@@ -896,7 +928,8 @@ def fetch_results(simulation_id: int, dest_dir: str | None = None, files: list[s
     files. A file over the budget is listed as ``truncated``: for a CSV table's numbers use
     ``read_results_table``. ``download_url`` is the whole archive, given only for a public run (a
     private one gets ``download_note`` instead). ``dest_dir`` is not accepted there. Locally (stdio): writes the archive to ``dest_dir``, which must be inside the workspace
-    (``VIVA_MCP_WORKSPACE``, else the current directory; by default ``<workspace>/.viva-mcp-downloads``), and returns
+    (``VIVA_MCP_WORKSPACE``, else the current directory, or ``~/viva-mcp-downloads`` when that is ``/`` or the home
+    folder; ``whoami`` reports it as ``download_root``; by default ``<workspace>/.viva-mcp-downloads``), and returns
     its path and size.
     """
     if _hosted():
@@ -1276,8 +1309,9 @@ def fetch_dataset(dataset_id: str, dest_dir: str | None = None) -> dict:
     On a hosted server: returns its text inline when it fits the size budget (else its size), plus
     ``download_url`` when its run is public (``download_note`` when private); for the numbers of a run's results table that is too large, use
     ``read_results_table`` with the run's id; ``dest_dir`` is not accepted there. Locally (stdio): writes it into ``dest_dir``,
-    which must be inside the workspace (``VIVA_MCP_WORKSPACE``, else the current directory; by default
-    ``<workspace>/.viva-mcp-downloads``), and returns the path and size.
+    which must be inside the workspace (``VIVA_MCP_WORKSPACE``, else the current directory, or
+    ``~/viva-mcp-downloads`` when that is ``/`` or the home folder; ``whoami`` reports it as ``download_root``; by
+    default ``<workspace>/.viva-mcp-downloads``), and returns the path and size.
     """
     if _hosted():
         if dest_dir is not None:
