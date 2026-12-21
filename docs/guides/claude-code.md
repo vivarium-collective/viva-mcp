@@ -287,19 +287,19 @@ results. Its values were read from the downloaded zip, which `fetch_results` sav
 
 ## In Claude Desktop
 
-Do this in Claude Desktop, once you have finished [step 1](#1-sign-in-to-compose-api) (the sign-in). You don't add
-a connector in Desktop's settings: the plugin brings the connector.
+Do this once, after [step 1](#1-sign-in-to-compose-api) (the sign-in). You don't add a connector in Desktop's
+settings: the plugin brings it.
 
-1. In Claude Desktop, open **Plugins**.
-2. Click **Add**, then **Add marketplace**.
-3. Enter `vivarium-collective/viva-superpowers` and confirm.
-4. Find **viva-superpowers** in the list and click **Add** to install it.
+1. In Claude Desktop, click **Plugins** in the left sidebar.
+2. Click **Add**, then **Add marketplace**. Enter `vivarium-collective/viva-superpowers`.
+   If Desktop says *A marketplace with the same name as this repository already exists*, click **Add**, then
+   **Manage marketplaces**, remove **viva-superpowers**, and do this step again.
+3. In that marketplace, find **Vivarium** (by Vivarium Collective) and click **Add to this computer**.
+4. Check that the **Vivarium** row shows **v0.38.2**.
 5. Start a new chat and ask Claude: `Call whoami on the viva:viva-mcp server. Tell me token_source, hosted and base_url.`
    Expect `token_source` `login`, `hosted` false and `base_url` `https://compose.cam.uchc.edu`.
 
-If `token_source` is anything else, repeat step 1, then restart Claude Desktop. If the plugin shows a version
-lower than 0.38.2, tell us which version it shows: the Claude Code route needs 0.38.2 or newer, and this page
-doesn't yet say how to update a plugin in Desktop.
+If `token_source` is anything else, repeat step 1, then restart Claude Desktop.
 
 This has been run end to end: in a Desktop chat, a request for a composite run was submitted under the signed-in
 account, and it came back private, with progress, results and a figure. Run 14436 is an example. It ran a
