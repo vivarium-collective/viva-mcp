@@ -287,10 +287,19 @@ results. Its values were read from the downloaded zip, which `fetch_results` sav
 
 ## In Claude Desktop
 
-The viva plugin works in Claude Desktop too. Add it under **Plugins** as **viva-superpowers**. Its server is
-`viva-mcp`, which Desktop lists as `viva:viva-mcp`. You still need the compose-api sign-in from
-[step 1](#1-sign-in-to-compose-api). Desktop uses that same stored login, so you don't add a connector in
-Desktop's settings.
+Do this in Claude Desktop, once you have finished [step 1](#1-sign-in-to-compose-api) (the sign-in). You don't add
+a connector in Desktop's settings: the plugin brings the connector.
+
+1. In Claude Desktop, open **Plugins**.
+2. Click **Add**, then **Add marketplace**.
+3. Enter `vivarium-collective/viva-superpowers` and confirm.
+4. Find **viva-superpowers** in the list and click **Add** to install it.
+5. Start a new chat and ask Claude: `Call whoami on the viva:viva-mcp server. Tell me token_source, hosted and base_url.`
+   Expect `token_source` `login`, `hosted` false and `base_url` `https://compose.cam.uchc.edu`.
+
+If `token_source` is anything else, repeat step 1, then restart Claude Desktop. If the plugin shows a version
+lower than 0.38.2, tell us which version it shows: the Claude Code route needs 0.38.2 or newer, and this page
+doesn't yet say how to update a plugin in Desktop.
 
 This has been run end to end: in a Desktop chat, a request for a composite run was submitted under the signed-in
 account, and it came back private, with progress, results and a figure. Run 14436 is an example. It ran a
@@ -304,8 +313,6 @@ What to know:
 - A run is private unless you ask for it to be public. Approve each tool request as Claude asks for it.
 - Not tested in Desktop: `/viva:session`, the workspace export, and `viva-local`. For those, use Claude Code in
   the workspace folder, as in [With the viva plugin](#with-the-viva-plugin).
-- Not tested: which version of the plugin Desktop installed. Check it under Plugins before you rely on a
-  specific release.
 
 ## If something goes wrong
 
