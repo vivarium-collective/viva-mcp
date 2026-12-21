@@ -204,8 +204,10 @@ Run **locally** (stdio) the connector adds two safeguards (security audit, 15 De
   run without an opt-in, and are public, unless a login on this computer has ended: then they need
   `visibility="public"`. Setting `VIVA_MCP_ALLOW_ANONYMOUS` switches both refusals off.
 - **Downloads stay in the workspace.** `fetch_results` / `fetch_dataset` write under
-  `VIVA_MCP_WORKSPACE` (the current directory by default), never a system temp dir, and refuse a
-  `dest_dir` outside it — a run author controls the names of the files it advertises.
+  `VIVA_MCP_WORKSPACE` (the current directory by default, or `~/viva-mcp-downloads` when the
+  current directory is `/` or the home folder, as when the Claude desktop app starts the server),
+  never a system temp dir, and refuse a `dest_dir` outside it — a run author controls the names of
+  the files it advertises. `whoami` reports the folder as `download_root`.
 
 Results that carry run-author content (`fetch_results`, `fetch_dataset`, `simulation_events`,
 `simulation_trace`, `simulation_detail`, `list_datasets`, `list_simulations`, `read_results_table`,
@@ -221,7 +223,7 @@ Limits and switches are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md#hosted-policy).
 | `COMPOSE_API_URL` | `https://compose.cam.uchc.edu` | compose-api base URL (point at a local instance for dev) |
 | `COMPOSE_API_TOKEN` | *(unset)* | Bearer token (stdio / single-identity). Omit to run **anonymously** (anonymous runs are public) or, over stdio with `viva-mcp[login]`, as the stored `compose-api auth login`. Ignored for a request that carries its own `Authorization` header; refused with sign-in. |
 | `VIVA_MCP_AUTH` | *(required over HTTP)* | `auth0` (callers sign in, [`deploy/OAUTH.md`](deploy/OAUTH.md)) or `none` (private deployments; a caller's `Authorization: Bearer <token>` is sent on as is, anything else is refused with 400). |
-| `VIVA_MCP_WORKSPACE` | *(cwd)* | Directory local (stdio) downloads are confined to; a `dest_dir` outside it is refused. |
+| `VIVA_MCP_WORKSPACE` | *(cwd; `~/viva-mcp-downloads` if the cwd is `/` or home)* | Directory local (stdio) downloads are confined to; a `dest_dir` outside it is refused. |
 | `VIVA_MCP_ALLOW_ANONYMOUS` | `false` | Permit anonymous (public) `run_simulation` locally without the per-call `public=True` opt-in. Not needed with an account: a sign-in, `COMPOSE_API_TOKEN` or a stored `compose-api auth login`. |
 
 Token precedence per call: with sign-in, the signed-in caller's; otherwise a client's `Authorization: Bearer <token>` on the incoming HTTP request, else `COMPOSE_API_TOKEN` from the environment (stdio / local), else, over stdio with the `viva-mcp[login]` extra, the login the compose-api CLI stored (`compose-api auth login`, see above), else anonymous (public runs). `COMPOSE_API_TOKEN` is for a service token; for yourself, prefer the login. See the [compose-api CLI docs](https://github.com/biosimulations/compose-api/blob/main/docs/cli.md).
