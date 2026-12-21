@@ -263,7 +263,8 @@ Choose the route by where you work:
 
    Type `/mcp`: the plugin's `viva-mcp` and `viva-local` should be connected (on the very first start
    they can take a minute to download; reconnect them there). If you already had the `viva` plugin, it
-   must be 0.38.2 or newer: `claude plugin update viva@viva-superpowers`.
+   must be 0.38.3 or newer: `claude plugin update viva@viva-superpowers`, then restart Claude Code.
+   From 0.38.3 the plugin's connector turns on the environment-build switch (see [Your own model](your-own-model.md#building-a-new-environment-opt-in)).
 
    Install the plugin in the clone from step 3, not in a studies folder or any other folder without a
    simulation package. `/viva:session` stops there, and so does `viva-local`: it finds composites only in the
@@ -299,7 +300,7 @@ once in each mode you want to use, then step 5 in that mode.
    If Desktop says *A marketplace with the same name as this repository already exists*, click **Add**, then
    **Manage marketplaces**, remove **viva-superpowers**, and do this step again.
 3. In that marketplace, find **Vivarium** (by Vivarium Collective) and click **Add to this computer**.
-4. Check that the **Vivarium** row shows **v0.38.2**.
+4. Check that the **Vivarium** row shows **v0.38.3**.
 5. Start a new session in that mode and ask Claude: `Call whoami on the viva:viva-mcp server. Tell me token_source, hosted and base_url.`
    Expect `token_source` `login`, `hosted` false and `base_url` `https://compose.cam.uchc.edu`.
 
