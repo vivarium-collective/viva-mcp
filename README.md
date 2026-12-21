@@ -106,8 +106,8 @@ claude mcp add viva-mcp -- viva-mcp
 ### Use it in Claude
 
 - **Plugin (recommended):** the `viva` plugin bundles this connector together with the local
-  `viva-local` connector and the `viva:` skills — desktop app: **Customize → Plugins → Add
-  marketplace →** `vivarium-collective/viva-superpowers`; Claude Code:
+  `viva-local` connector and the `viva:` skills — desktop app: **Plugins** (sidebar) → **Add** →
+  **Add marketplace** → `vivarium-collective/viva-superpowers`, then **Add to this computer** on Vivarium; Claude Code:
   `/plugin install viva@viva-superpowers`.
 - **Hosted connector (claude.ai, any device):** once the hosted endpoint is live,
   [add it to Claude in one click](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Vivarium%20%28viva-mcp%29&connectorUrl=https%3A%2F%2Fmcp.compose.cam.uchc.edu%2Fmcp)
