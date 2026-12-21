@@ -307,7 +307,7 @@ If `token_source` is anything else, repeat step 1, then restart Claude Desktop.
 
 This has been run end to end: in Claude Desktop, a request for a composite run was submitted under the signed-in
 account, and it came back private, with progress, results and a figure. Run 14436 is an example. It ran a
-vivarium-tyssue sheet relaxation at interval 100, in the environment `mash-66ce760a00`, which the chat named
+vivarium-tyssue sheet relaxation at interval 100, in the environment `mash-66ce760a00`, which the session named
 from `list_environments` rather than building.
 
 What to know:
