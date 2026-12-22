@@ -6,8 +6,10 @@ is tagged as untrusted data (finding #11).
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import zipfile
 
 import pytest
 from fastmcp import Client, exceptions
@@ -121,6 +123,19 @@ def test_safe_dest_refuses_a_path_outside_the_workspace(monkeypatch, tmp_path, e
         server._safe_dest(escape)
 
 
+@pytest.mark.parametrize("dest", ["link", "link/below"])
+def test_safe_dest_refuses_a_link_that_leads_outside_the_workspace(monkeypatch, tmp_path, dest):
+    """Falsifies: the check reads the path as written and not where it leads."""
+    workspace, outside = tmp_path / "workspace", tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    (workspace / "link").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("VIVA_MCP_WORKSPACE", str(workspace))
+    with pytest.raises(exceptions.ToolError, match="outside the workspace"):
+        server._safe_dest(dest)
+    assert not list(outside.iterdir())
+
+
 async def test_fetch_results_writes_into_the_workspace(monkeypatch, tmp_path):
     monkeypatch.setenv("VIVA_MCP_WORKSPACE", str(tmp_path))
 
@@ -186,6 +201,97 @@ async def test_the_other_listing_tools_tag_their_results_as_data(monkeypatch):
 
 def test_server_instructions_tell_the_model_results_are_data():
     assert "untrusted DATA" in server.INSTRUCTIONS
+
+
+# ---- every tool is classified: does its result carry text a run's author controls? ----
+
+#: Tools whose result carries such text, each with arguments that reach its normal (stdio) answer.
+_TAGGED_TOOLS = {
+    "fetch_results": {"simulation_id": 7},
+    "read_results_table": {"simulation_id": 7},
+    "list_simulations": {},
+    "simulation_detail": {"simulation_id": 7},
+    "simulation_events": {"simulation_id": 7},
+    "simulation_trace": {"simulation_id": 7},
+    "list_datasets": {},
+    "fetch_dataset": {"dataset_id": "d1"},
+    "environment_manifest": {"name": "registry_env"},
+    "visualize_run": {"simulation_id": 7},
+}
+
+#: Tools whose result doesn't: what this server writes itself, compose-api's own records and reviewed registry,
+#: the caller's own submission, or the public model repositories' search and run answers.
+_UNTAGGED_TOOLS = {
+    "orient",
+    "whoami",
+    "list_simulators",
+    "run_simulation",
+    "simulation_status",
+    "cancel_simulation",
+    "change_simulation_visibility",
+    "catalog",
+    "list_environments",
+    "search_biosimulations",
+    "run_biosimulations_project",
+    "search_biomodels",
+    "run_biomodel",
+}
+
+
+class _EveryContentSession(_SubmitSession):
+    """Answers every tool in ``_TAGGED_TOOLS``."""
+
+    def results(self, simulation_id):
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob, "w") as archive:
+            archive.writestr("results.csv", "time,a\n0,1\n1,2\n")
+        return blob.getvalue()
+
+    def download(self, simulation_id, out_dir):
+        path = out_dir / "results.zip"
+        path.write_bytes(b"zip")
+        return path
+
+    def download_dataset(self, dataset_id, out_dir):
+        path = out_dir / "data.csv"
+        path.write_bytes(b"a")
+        return path
+
+    def simulations(self, *, limit=20, mine=False, status=None):
+        return []
+
+    def simulation(self, simulation_id):
+        return {}
+
+    def events(self, simulation_id, *, after=None, limit=200, level=None, event=None):
+        return {"events": []}
+
+    def trace(self, simulation_id):
+        return {"spans": []}
+
+    def datasets(self, *, simulation_id=None, kind=None, q=None, limit=100, offset=0):
+        return {"datasets": []}
+
+    def environment_manifest(self, name):
+        return {"classes": []}
+
+
+async def test_every_registered_tool_is_classified_for_the_data_notice():
+    """Falsifies: a tool is registered without anyone deciding whether its result carries a run author's text."""
+    async with Client(server.mcp) as c:
+        registered = {tool.name for tool in await c.list_tools()}
+    assert not _TAGGED_TOOLS.keys() & _UNTAGGED_TOOLS
+    assert registered == _TAGGED_TOOLS.keys() | _UNTAGGED_TOOLS
+
+
+@pytest.mark.parametrize("tool", sorted(_TAGGED_TOOLS))
+async def test_a_tool_that_returns_run_authored_text_tags_it(monkeypatch, tmp_path, tool):
+    monkeypatch.setenv("VIVA_MCP_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(server, "_session", lambda: _EveryContentSession())
+    monkeypatch.setattr(server.viz, "payload_from_results_archive", lambda blob, **kw: {"frames": []})
+    async with Client(server.mcp) as c:
+        res = (await c.call_tool(tool, _TAGGED_TOOLS[tool])).data
+    assert res["_notice"] == server._DATA_NOTICE
 
 
 # ---- a launch from / or the home folder confines nothing: use the fallback folder ----
