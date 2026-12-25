@@ -729,7 +729,8 @@ def orient() -> dict:
     return {
         "connector": "viva-mcp",
         "backend": "compose-api",
-        "playbook": INSTRUCTIONS,
+        "recorded_investigations_available": _recorded.configured(),
+        "playbook": INSTRUCTIONS + "\nIf recorded_investigations_available is true, use list_investigations -> investigation_detail -> study_results -> fetch_recorded_results / visualize_recorded_run. These are read-only recorded evidence, not live or resumable compose-api executions.",
         # Built from the real registered tool functions' docstrings (not a hand-kept copy), so the
         # map cannot drift from the descriptions MCP clients actually see.
         "tools": {fn.__name__: _first_line(fn.__doc__) for fn in _TOOLS},
@@ -1524,6 +1525,8 @@ def visualize_run(
 #: ``tools`` map from each function's own docstring. ``@mcp.tool`` leaves the wrapped function a
 #: plain callable with its ``__name__`` / ``__doc__`` intact, so this stays in step with what is
 #: actually registered; a new tool must be added here (and to the README tables + the test).
+from viva_mcp import recorded as _recorded
+_RECORDED_TOOLS = _recorded.register_recorded_tools(mcp)
 _TOOLS = (
     orient,
     whoami,
@@ -1548,7 +1551,7 @@ _TOOLS = (
     search_biomodels,
     run_biomodel,
     visualize_run,
-)
+) + _RECORDED_TOOLS
 
 
 # ---- compose-api rejections: say why, so the caller can fix its request ----
