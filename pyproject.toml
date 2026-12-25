@@ -18,11 +18,11 @@ dependencies = [
     # Needs BadRequest.api_message, tags= on curated runs, dataset() and whoami().
     "compose-api-client>=0.7.125,<0.8",
     "anyio>=4",
+    # Shared scientific evidence/connector contract; no Workbench/browser dependency.
+    "viva-core[mcp]>=0.0.20,<0.1",
 ]
 
 [project.optional-dependencies]
-# Optional read-only Workbench snapshot provider (requires the recorded-import PR/release).
-recorded = ["vivarium-workbench>=0.6.44"]
 # Over stdio, act as the person who ran `compose-api auth login` (the client's own sign-in: keyring, authlib).
 login = ["compose-api-client[auth]>=0.7.125,<0.8"]
 # dev carries the same extra, so `uv run --extra dev pytest` (CI, release.yml) always runs the login tests.

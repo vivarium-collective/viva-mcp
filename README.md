@@ -277,9 +277,9 @@ Apache-2.0.
 
 ## Recorded native investigations (optional)
 
-With the matching Workbench recorded-import release installed (`pip install 'viva-mcp[recorded]'`), an operator can configure one **explicitly public, read-only recorded snapshot** using `VIVA_MCP_PUBLIC_RECORDED_WORKSPACE=/absolute/path/to/imported-workspace`. Do not configure a live or private workspace: the provider refuses unmarked workspaces and never accepts a client-supplied filesystem path. With the setting absent, all recorded tools fail closed, while ordinary compose-api tools continue to function.
+With the shared `viva-core` release (0.0.20 or newer), an operator can configure one **explicitly public, read-only recorded snapshot** using `VIVA_MCP_PUBLIC_RECORDED_WORKSPACE=/absolute/path/to/imported-workspace`. Do not configure a live or private workspace: the provider refuses unmarked workspaces and never accepts a client-supplied filesystem path. With the setting absent, all recorded tools fail closed, while ordinary compose-api tools continue to function.
 
-`orient` reports `recorded_investigations_available` and all available tools. The workflow is:
+`orient` reports `recorded_investigations_available`, a versioned `capabilities` object from viva-core, and all available tools. `compose_submission` indicates the service route, not proof that the current environment supports native execution. The workflow is:
 
 | Tool | Meaning |
 |---|---|
@@ -289,4 +289,4 @@ With the matching Workbench recorded-import release installed (`pip install 'viv
 | `list_recorded_runs`, `fetch_recorded_results` | Read original run IDs, sampled trajectories and compiler provenance |
 | `visualize_recorded_run` | Reuses `ui://viva-viz/flipbook.html` to show a recorded 2D field; one final frame is not a movie |
 
-This is a Workbench read adapter, not a second execution or evidence store. A native replay adapter and compose-api admission are still separate work. For example, archive runs use IDs from the scientific source; compose-api's `simulation_id` remains a distinct identity. No write/advance tools are provided for a recorded snapshot. An MCP Apps-capable host is required for inline playback; all tool payloads remain usable without it. The new remote surface must be deployed and the client connected before it can appear in a fresh chat.
+This is a thin adapter over `viva_core.recorded_mcp` and `viva_core.recorded_investigation`; the original workspace run stores are authoritative and Workbench is not a dependency. A native replay adapter and compose-api admission are still separate work. For example, archive runs use IDs from the scientific source; compose-api's `simulation_id` remains a distinct identity. No write/advance tools are provided for a recorded snapshot. An MCP Apps-capable host is required for inline playback; all tool payloads remain usable without it. The new remote surface must be deployed and the client connected before it can appear in a fresh chat.

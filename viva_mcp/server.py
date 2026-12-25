@@ -718,6 +718,12 @@ def _first_line(doc: str | None) -> str:
     return ""
 
 
+def _connector_capabilities():
+    from viva_core.connector_capabilities import capability_report
+    root = os.getenv(_recorded.ENV) if _recorded.configured() else None
+    return capability_report(backend="compose-api", recorded_root=root, compose_submission=True)
+
+
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
 def orient() -> dict:
     """The playbook for driving this connector, plus every tool's one-line purpose; call first if unsure.
@@ -730,6 +736,7 @@ def orient() -> dict:
         "connector": "viva-mcp",
         "backend": "compose-api",
         "recorded_investigations_available": _recorded.configured(),
+        "capabilities": _connector_capabilities(),
         "playbook": INSTRUCTIONS + "\nIf recorded_investigations_available is true, use list_investigations -> investigation_detail -> study_results -> fetch_recorded_results / visualize_recorded_run. These are read-only recorded evidence, not live or resumable compose-api executions.",
         # Built from the real registered tool functions' docstrings (not a hand-kept copy), so the
         # map cannot drift from the descriptions MCP clients actually see.
