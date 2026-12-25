@@ -737,7 +737,15 @@ def orient() -> dict:
         "backend": "compose-api",
         "recorded_investigations_available": _recorded.configured(),
         "capabilities": _connector_capabilities(),
-        "playbook": INSTRUCTIONS + "\nIf recorded_investigations_available is true, use list_investigations -> investigation_detail -> study_results -> fetch_recorded_results / visualize_recorded_run. These are read-only recorded evidence, not live or resumable compose-api executions.",
+        # Gated: with the recorded feature off, the playbook is exactly INSTRUCTIONS
+        # (same text as the MCP ``instructions``); configured, it adds the read-only path.
+        "playbook": INSTRUCTIONS + (
+            "\nRecorded investigations are available on this server: use list_investigations "
+            "-> investigation_detail -> study_results -> fetch_recorded_results / "
+            "visualize_recorded_run. These are read-only recorded evidence, not live or "
+            "resumable compose-api executions."
+            if _recorded.configured() else ""
+        ),
         # Built from the real registered tool functions' docstrings (not a hand-kept copy), so the
         # map cannot drift from the descriptions MCP clients actually see.
         "tools": {fn.__name__: _first_line(fn.__doc__) for fn in _TOOLS},
@@ -1533,7 +1541,10 @@ def visualize_run(
 #: plain callable with its ``__name__`` / ``__doc__`` intact, so this stays in step with what is
 #: actually registered; a new tool must be added here (and to the README tables + the test).
 from viva_mcp import recorded as _recorded
-_RECORDED_TOOLS = _recorded.register_recorded_tools(mcp)
+# Feature-gated: the recorded-investigation tools (defined in viva_core.recorded_mcp)
+# register only when an operator has configured a public snapshot. With the feature
+# off, viva-mcp's surface is exactly its compose-api tools (see tests/test_server.py).
+_RECORDED_TOOLS = _recorded.register_recorded_tools(mcp) if _recorded.configured() else ()
 _TOOLS = (
     orient,
     whoami,
