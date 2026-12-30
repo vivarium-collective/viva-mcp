@@ -1,6 +1,6 @@
 [project]
 name = "viva-mcp"
-version = "0.6.1"
+version = "0.6.2"
 description = "Multiscale biology simulation for Claude: run SBML/BioModels, process-bigraph composites, and cell/spatial models over MCP (fronts the compose-api service)."
 license = "Apache-2.0"
 readme = "README.md"
@@ -18,15 +18,16 @@ dependencies = [
     # Needs BadRequest.api_message, tags= on curated runs, dataset() and whoami().
     "compose-api-client>=0.7.125,<0.8",
     "anyio>=4",
-    # Shared scientific evidence/connector contract; no Workbench/browser dependency.
-    "viva-core[mcp]>=0.0.20,<0.1",
 ]
 
 [project.optional-dependencies]
 # Over stdio, act as the person who ran `compose-api auth login` (the client's own sign-in: keyring, authlib).
 login = ["compose-api-client[auth]>=0.7.125,<0.8"]
-# dev carries the same extra, so `uv run --extra dev pytest` (CI, release.yml) always runs the login tests.
-dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "compose-api-client[auth]>=0.7.125,<0.8"]
+# Recorded investigations (read-only, on only when an operator configures a snapshot) and the
+# `capabilities` report in `orient`. An extra: viva-core brings the scientific Python stack.
+recorded = ["viva-core[mcp]>=0.0.20,<0.1"]
+# dev carries the same extras, so `uv run --extra dev pytest` (CI, release.yml) always runs the login tests.
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "compose-api-client[auth]>=0.7.125,<0.8", "viva-core[mcp]>=0.0.20,<0.1"]
 
 # The user guide (docs/, Sphinx + MyST). A dependency group, not an extra, so it is not package
 # metadata: `pip install viva-mcp` is unaffected. Build: uv run --only-group docs sphinx-build ...

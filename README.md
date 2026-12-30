@@ -133,11 +133,11 @@ uvx --from 'compose-api-client[cli]' compose-api auth login
 uvx --from 'compose-api-client[cli]' compose-api auth status      # shows the stored login
 
 # 2. Add the connector (user scope, so every Claude Code session has it); `[login]` is what lets it use the login
-claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.6.1' viva-mcp
+claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.6.2' viva-mcp
 ```
 
 Then in a Claude Code session, `whoami` should report `token_source: login`, and `orient` explains the rest.
-`uv run scripts/live_check.py --package 'viva-mcp[login]==0.6.1'` runs the whole round trip against the real compose-api (whoami, a run in
+`uv run scripts/live_check.py --package 'viva-mcp[login]==0.6.2'` runs the whole round trip against the real compose-api (whoami, a run in
 `registry_env`, polling, downloading the results, and the refusal of a composite outside it); run it once
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
@@ -277,9 +277,9 @@ Apache-2.0.
 
 ## Recorded native investigations (optional)
 
-With the shared `viva-core` release (0.0.20 or newer), an operator can configure one **explicitly public, read-only recorded snapshot** using `VIVA_MCP_PUBLIC_RECORDED_WORKSPACE=/absolute/path/to/imported-workspace`. Do not configure a live or private workspace: the provider refuses unmarked workspaces and never accepts a client-supplied filesystem path. With the setting absent, all recorded tools fail closed, while ordinary compose-api tools continue to function.
+With the `recorded` extra (`viva-mcp[recorded]`, which installs `viva-core`; the hosted image includes it), an operator can configure one **explicitly public, read-only recorded snapshot** using `VIVA_MCP_PUBLIC_RECORDED_WORKSPACE=/absolute/path/to/imported-workspace`. Do not configure a live or private workspace: the provider refuses unmarked workspaces and never accepts a client-supplied filesystem path. With the setting absent, all recorded tools fail closed, while ordinary compose-api tools continue to function.
 
-`orient` reports `recorded_investigations_available`, a versioned `capabilities` object from viva-core, and all available tools. `compose_submission` indicates the service route, not proof that the current environment supports native execution. The workflow is:
+`orient` reports `recorded_investigations_available` and all available tools, plus, with the extra, a versioned `capabilities` object from viva-core. `compose_submission` indicates the service route, not proof that the current environment supports native execution. The workflow is:
 
 | Tool | Meaning |
 |---|---|
