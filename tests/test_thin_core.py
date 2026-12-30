@@ -21,9 +21,6 @@ ALLOWLIST = {
     "fastmcp",            # the MCP server framework the connector is built on
     "compose-api-client", # the typed client the connector fronts
     "anyio",              # async primitives shared with fastmcp
-    "viva-core",          # the shared Vivarium domain + MCP contract (recorded-evidence
-                          # readers, capability report); no Workbench/browser dep. The
-                          # recorded tools are feature-gated, off by default.
 }
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
@@ -57,3 +54,7 @@ def test_runtime_dependencies_stay_thin():
         "connector that merely fronts compose-api — justify it by adding the "
         f"name to ALLOWLIST in {Path(__file__).name} (with a comment)."
     )
+
+
+def test_the_hosted_image_installs_the_recorded_extra():
+    assert 'pip install ".[recorded]"' in (PYPROJECT.parent / "Dockerfile").read_text()

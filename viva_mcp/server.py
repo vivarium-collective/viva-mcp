@@ -718,7 +718,10 @@ def _first_line(doc: str | None) -> str:
     return ""
 
 
-def _connector_capabilities():
+def _connector_capabilities() -> dict | None:
+    """viva-core's report of what this server bound, or ``None`` without ``viva-mcp[recorded]``."""
+    if not _recorded.installed():
+        return None
     from viva_core.connector_capabilities import capability_report
     root = os.getenv(_recorded.ENV) if _recorded.configured() else None
     return capability_report(backend="compose-api", recorded_root=root, compose_submission=True)
@@ -732,11 +735,12 @@ def orient() -> dict:
     run/poll/fetch loop. The ``playbook`` is the same text as the server's MCP ``instructions``, and
     viva-local (the offline counterpart) exposes the same ``orient``, so either connector orients a
     session the same way."""
+    capabilities = _connector_capabilities()
     return {
         "connector": "viva-mcp",
         "backend": "compose-api",
         "recorded_investigations_available": _recorded.configured(),
-        "capabilities": _connector_capabilities(),
+        **({"capabilities": capabilities} if capabilities else {}),
         # Gated: with the recorded feature off, the playbook is exactly INSTRUCTIONS
         # (same text as the MCP ``instructions``); configured, it adds the read-only path.
         "playbook": INSTRUCTIONS + (
@@ -1544,6 +1548,9 @@ from viva_mcp import recorded as _recorded
 # Feature-gated: the recorded-investigation tools (defined in viva_core.recorded_mcp)
 # register only when an operator has configured a public snapshot. With the feature
 # off, viva-mcp's surface is exactly its compose-api tools (see tests/test_server.py).
+if os.environ.get(_recorded.ENV) and not _recorded.installed():
+    logger.warning("%s is set, but recorded investigations need the viva-mcp[recorded] extra; "
+                   "their tools are off.", _recorded.ENV)
 _RECORDED_TOOLS = _recorded.register_recorded_tools(mcp) if _recorded.configured() else ()
 _TOOLS = (
     orient,

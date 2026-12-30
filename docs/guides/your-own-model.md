@@ -108,7 +108,7 @@ your composite needs, built in the background. This is off by default. It needs 
 Set it on your own server entry, for example:
 
 ```bash
-claude mcp add --scope user viva-mcp-build -e VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS=1 -- uvx --from 'viva-mcp[login]==0.6.1' viva-mcp
+claude mcp add --scope user viva-mcp-build -e VIVA_MCP_ALLOW_ENVIRONMENT_BUILDS=1 -- uvx --from 'viva-mcp[login]==0.6.2' viva-mcp
 ```
 
 What a build costs, and what has no limit yet:

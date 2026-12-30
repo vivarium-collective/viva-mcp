@@ -31,7 +31,7 @@ WORKDIR /app
 # deps are pure-Python so no build toolchain is required.
 COPY pyproject.toml README.md ./
 COPY viva_mcp ./viva_mcp
-RUN pip install .
+RUN pip install ".[recorded]"
 
 # Run as a non-root user.
 RUN useradd --create-home --uid 10001 app

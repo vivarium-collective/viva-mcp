@@ -4,6 +4,7 @@ Only an operator-approved snapshot can be exposed; no caller-supplied root.
 No Workbench import or hosted execution bypass.
 """
 from __future__ import annotations
+import importlib.util
 import os
 from pathlib import Path
 from fastmcp.apps import AppConfig
@@ -11,6 +12,15 @@ from fastmcp.exceptions import ToolError
 from viva_mcp import viz
 
 ENV = "VIVA_MCP_PUBLIC_RECORDED_WORKSPACE"
+
+
+def installed():
+    """Whether a viva-core that can serve ``viva-mcp[recorded]`` is here. One older than the extra
+    asks for may already be in the environment; it lacks these modules and counts as absent."""
+    try:
+        return importlib.util.find_spec("viva_core.connector_capabilities") is not None
+    except ModuleNotFoundError:  # no viva_core at all
+        return False
 
 
 def _workspace():
