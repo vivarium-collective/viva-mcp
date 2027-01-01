@@ -4,7 +4,7 @@
 
 An **MCP server that fronts [compose-api](https://github.com/biosimulations/compose-api)** — the hosted cosimulation service for reproducible biological workflows. It exposes compose-api's run / status / fetch / catalog surface as MCP tools, so **any MCP client — a chat session, Claude Science, or Claude Code — can run process-bigraph composites without a local Workbench server.**
 
-**Using it from Claude Science?** The user guide is in [`docs/`](docs/index.md): adding the connector, running published models, reading results, limits, privacy and troubleshooting, in plain language. Build it with `uv run --only-group docs sphinx-build -W -b html docs docs/_build/html` (Read the Docs config: `.readthedocs.yaml`).
+**Connecting from a connector-capable assistant (e.g. Claude Science)?** The user guide is in [`docs/`](docs/index.md): adding the connector, running published models, reading results, limits, privacy and troubleshooting, in plain language. Build it with `uv run --only-group docs sphinx-build -W -b html docs docs/_build/html` (Read the Docs config: `.readthedocs.yaml`).
 
 This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/viva-superpowers/blob/main/docs/rfcs/RFC-0009-hosted-mcp-connector.md): a thin [FastMCP](https://github.com/jlowin/fastmcp) wrapper over the typed `compose-api-client`. compose-api runs the same `process-bigraph` / `bigraph-schema` runtime as the viva ecosystem, so it executes viva composites natively.
 
@@ -25,7 +25,7 @@ This is **Phase 1 (P1)** of [RFC-0009](https://github.com/vivarium-collective/vi
 
 Typical flow: `catalog` → `run_simulation(document=…)` → `simulation_status(id)` until terminal → `fetch_results(id)` (and `read_results_table(id)` for a table's numbers). Call `orient` for this flow and the full tool map.
 
-viva-mcp is the **hosted** counterpart to the local **viva-local** connector (vivarium-workbench's `vwb mcp`, which drives a local workspace offline with no account). Both expose `orient` and share tool names where the semantics match (`whoami`, `catalog`, `list_simulators`, `run_simulation`, `simulation_status`, `fetch_results`, `list_simulations`), so a Claude session is oriented the same way on either.
+viva-mcp is the **hosted** counterpart to the local **viva-local** connector (vivarium-workbench's `vwb mcp`, which drives a local workspace offline with no account). Both expose `orient` and share tool names where the semantics match (`whoami`, `catalog`, `list_simulators`, `run_simulation`, `simulation_status`, `fetch_results`, `list_simulations`), so a client is oriented the same way on either.
 
 ### Curated public models (no account needed)
 
@@ -97,13 +97,17 @@ uv pip install -e .            # or: pip install -e .
 viva-mcp                       # serves over stdio (the default MCP transport)
 ```
 
-Register it with an MCP client (Claude Code example):
+Register it with **any MCP client** by running `viva-mcp` over stdio and pointing the client at it — the examples below are the same server, different clients:
 
 ```bash
+# Claude Code
 claude mcp add viva-mcp -- viva-mcp
+
+# Any client using a JSON config (Cursor, Continue, Claude Desktop, …)
+{ "mcpServers": { "viva-mcp": { "command": "viva-mcp", "args": [] } } }
 ```
 
-### Use it in Claude
+### Client setups (examples)
 
 - **Plugin (recommended):** the `viva` plugin bundles this connector together with the local
   `viva-local` connector and the `viva:` skills — desktop app: **Plugins** (sidebar) → **Add** →
@@ -121,7 +125,7 @@ Every tool carries MCP annotations: discovery and status tools are `readOnlyHint
 `run_*` create runs (public when anonymous; a signed-in caller's are private unless
 `visibility="public"`), and `cancel_simulation` and `change_simulation_visibility` are destructive.
 
-### Run as your own compose-api account (Claude Code, local)
+### Run as your own compose-api account (local stdio, any client)
 
 Over stdio the connector can act as **you**, with the sign-in the compose-api CLI already stores for your
 machine: your runs are private, tracked on compose-api under your account, and every run names an existing
@@ -136,13 +140,13 @@ uvx --from 'compose-api-client[cli]' compose-api auth status      # shows the st
 claude mcp add --scope user viva-mcp-login -- uvx --from 'viva-mcp[login]==0.6.1' viva-mcp
 ```
 
-Then in a Claude Code session, `whoami` should report `token_source: login`, and `orient` explains the rest.
+Then in your client, `whoami` should report `token_source: login`, and `orient` explains the rest.
 `uv run scripts/live_check.py --package 'viva-mcp[login]==0.6.1'` runs the whole round trip against the real compose-api (whoami, a run in
 `registry_env`, polling, downloading the results, and the refusal of a composite outside it); run it once
 after setup (it starts one small private run). macOS may ask once whether the `uvx` Python can read your
 compose-api login from the keychain: allow it. The login is used only over stdio, only for the API it was made for (`COMPOSE_API_URL` must be that
 one, `https://compose.cam.uchc.edu` by default), and never over HTTP. `whoami` says why a server is anonymous
-(`hint`): the extra missing, or no login stored. A locked or unreadable keychain is an error, never an anonymous run (a computer with no usable credential store at all counts as having no login). When a login the running server has already used ends (it expired and could not be renewed, or you signed out), runs stop with "run `compose-api auth login`" until you sign in again or restart it; if it ended before the server used it, or after a restart, a run goes out without your account only if the request says it may be public. A machine where you never tried to sign in or out is anonymous: `run_simulation` is refused unless you pass `public=True`, while the curated `run_biomodel` / `run_biosimulations_project` go out anonymously and are public, so check that `whoami` says `token_source: login` before you run anything. Claude is told to ask you before starting a public run; that is an instruction, not a lock. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
+(`hint`): the extra missing, or no login stored. A locked or unreadable keychain is an error, never an anonymous run (a computer with no usable credential store at all counts as having no login). When a login the running server has already used ends (it expired and could not be renewed, or you signed out), runs stop with "run `compose-api auth login`" until you sign in again or restart it; if it ended before the server used it, or after a restart, a run goes out without your account only if the request says it may be public. A machine where you never tried to sign in or out is anonymous: `run_simulation` is refused unless you pass `public=True`, while the curated `run_biomodel` / `run_biosimulations_project` go out anonymously and are public, so check that `whoami` says `token_source: login` before you run anything. The assistant is told to ask you before starting a public run; that is an instruction, not a lock. If `COMPOSE_API_TOKEN` is set but empty (as an unset `${COMPOSE_API_TOKEN}` in a client's config can leave it), the login extra refuses every call with "must not be empty": unset it.
 
 From version 0.36.0 the `viva` plugin's bundled `viva-mcp` entry acts with the same login, so you do not need
 the step above if you use the plugin; if both are enabled their tools share names, so use one.
@@ -259,7 +263,7 @@ download link. The access log keeps each request's path, not its query string, w
 sign-in callback carries its authorization code. compose-api's reason for a refusal (such as a
 404 or 409: which run; why it can't be cancelled or changed) is passed on to the caller, and a
 caller without an account is told it needs one.
-0.5.1 tells Claude to ask before any public run, remembers an ended `compose-api` login after a restart (a published model is
+0.5.1 tells the assistant to ask before any public run, remembers an ended `compose-api` login after a restart (a published model is
 then refused unless the request says it may be public), and marks `read_results_table` and
 `visualize_run` output as untrusted data.
 
